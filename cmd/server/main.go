@@ -15,6 +15,7 @@ import (
 	"go.uber.org/zap"
 
 	"msgnr/internal/admin"
+	"msgnr/internal/analytics"
 	"msgnr/internal/auth"
 	"msgnr/internal/bootstrap"
 	"msgnr/internal/botapi"
@@ -176,7 +177,7 @@ func main() {
 	}()
 
 	adminSvc := admin.NewService(db.Pool)
-	adminHandler := admin.NewHandler(adminSvc, authSvc, wsServer, log)
+	adminHandler := admin.NewHandler(adminSvc, authSvc, wsServer, log, cfg)
 
 	storageClient, err := storage.New(cfg)
 	if err != nil {
@@ -222,6 +223,16 @@ func main() {
 		cfg.TaskGroupPortionDefaultLimit,
 		cfg.TaskGroupPortionMaxLimit,
 	)
+	analyticsSvc := analytics.NewService(db.Pool, cfg, log)
+	dmCtx, stopAnalyticsDMs := context.WithCancel(context.Background())
+	analyticsDMsDone := make(chan struct{})
+	go func() {
+		defer close(analyticsDMsDone)
+		analyticsSvc.RunDirectMessages(dmCtx, chatSvc, wsServer)
+	}()
+	analyticsHandler := analytics.NewHandler(analyticsSvc, authSvc)
+	tasksHandler.SetAnalyticsHandler(analyticsHandler)
+	adminHandler.SetAnalyticsService(analyticsSvc)
 	tasksHandler.SetStatusChangeNotifier(wsServer)
 	wsServer.SetTasksService(tasksSvc)
 
@@ -241,6 +252,7 @@ func main() {
 			db.Pool, eventStore, eventBus,
 			chatSvc, tasksSvc, documentsSvc, searchSvc, integrationsSvc,
 			cfg, log)
+		botSvc.SetAnalyticsService(analyticsSvc)
 		botHandler = botapi.NewHandler(botSvc, log)
 	}
 
@@ -255,6 +267,7 @@ func main() {
 	callHandler.RegisterRoutes(mux)
 	adminHandler.RegisterRoutes(mux)
 	tasksHandler.RegisterRoutes(mux)
+	analyticsHandler.RegisterRoutes(mux)
 	documentsHandler.RegisterRoutes(mux)
 	dayoffsHandler.RegisterRoutes(mux)
 	integrationsHandler.RegisterRoutes(mux)
@@ -317,6 +330,8 @@ func main() {
 	}
 
 	// Stop background goroutines and wait for them to exit.
+	stopAnalyticsDMs()
+	<-analyticsDMsDone
 	if err := pushSvc.Close(shutCtx); err != nil {
 		log.Warn("Push service shutdown timed out", zap.Error(err))
 	}

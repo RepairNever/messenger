@@ -156,6 +156,8 @@ enum EventType {
   EVENT_TYPE_SECRET_HISTORY_INVALIDATED = 23;
   EVENT_TYPE_TASK_COMMENT_CREATED = 24;
   EVENT_TYPE_SPREADSHEET_CHANGED = 25;
+  EVENT_TYPE_ANALYTICS_INPUT_CREATED = 26;
+  EVENT_TYPE_ANALYTICS_SESSION_UPDATED = 27;
 }
 
 message Envelope {
@@ -944,6 +946,21 @@ message SpreadsheetChangedEvent {
   repeated SpreadsheetCellPatch cells = 7;
 }
 
+// Durable analytics invalidations; transcript data is fetched through HTTP.
+message AnalyticsInputCreatedEvent {
+  string session_id = 1;
+  string task_id = 2;
+  string assigned_bot_id = 3;
+  int64 input_seq = 4;
+}
+message AnalyticsSessionUpdatedEvent {
+  string session_id = 1;
+  string task_id = 2;
+  int64 revision = 3;
+  int64 last_entry_seq = 4;
+  bool removed = 5;
+}
+
 message ServerEvent {
   // Global strictly monotonic event sequence for the whole workspace stream.
   // Direct-only events that are not persisted may carry 0.
@@ -981,5 +998,7 @@ message ServerEvent {
     SecretHistoryInvalidatedEvent secret_history_invalidated = 32;
     TaskCommentCreatedEvent task_comment_created = 33;
     SpreadsheetChangedEvent spreadsheet_changed = 34;
+    AnalyticsInputCreatedEvent analytics_input_created = 35;
+    AnalyticsSessionUpdatedEvent analytics_session_updated = 36;
   }
 }

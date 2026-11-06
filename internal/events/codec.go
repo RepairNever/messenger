@@ -159,6 +159,18 @@ func buildServerEventFromStored(
 			return nil, fmt.Errorf("decode task_status_changed payload: %w", err)
 		}
 		evt.Payload = &packetspb.ServerEvent_TaskStatusChanged{TaskStatusChanged: msg}
+	case packetspb.EventType_EVENT_TYPE_ANALYTICS_INPUT_CREATED:
+		msg := &packetspb.AnalyticsInputCreatedEvent{}
+		if err := payloadUnmarshalOptions.Unmarshal(payloadJSON, msg); err != nil {
+			return nil, fmt.Errorf("decode analytics_input_created payload: %w", err)
+		}
+		evt.Payload = &packetspb.ServerEvent_AnalyticsInputCreated{AnalyticsInputCreated: msg}
+	case packetspb.EventType_EVENT_TYPE_ANALYTICS_SESSION_UPDATED:
+		msg := &packetspb.AnalyticsSessionUpdatedEvent{}
+		if err := payloadUnmarshalOptions.Unmarshal(payloadJSON, msg); err != nil {
+			return nil, fmt.Errorf("decode analytics_session_updated payload: %w", err)
+		}
+		evt.Payload = &packetspb.ServerEvent_AnalyticsSessionUpdated{AnalyticsSessionUpdated: msg}
 	case packetspb.EventType_EVENT_TYPE_TASK_COMMENT_CREATED:
 		msg := &packetspb.TaskCommentCreatedEvent{}
 		if err := payloadUnmarshalOptions.Unmarshal(payloadJSON, msg); err != nil {

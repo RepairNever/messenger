@@ -27,6 +27,6 @@ UPDATE push_subscriptions
 SET last_used = now()
 WHERE id = $1;
 
--- name: DeleteStalePushSubscriptions :exec
+-- name: DeleteStalePushSubscriptions :execrows
 DELETE FROM push_subscriptions
 WHERE last_used < $1;

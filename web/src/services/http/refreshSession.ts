@@ -208,6 +208,7 @@ async function requestRefresh(refreshToken: string): Promise<RefreshedSessionTok
 export async function refreshSharedSessionTokens(
   request: ((refreshToken: string) => Promise<RefreshedSessionTokens | null>) = requestRefresh,
 ): Promise<RefreshedSessionTokens | null> {
+  const startingBackend = resolveApiBaseUrl()
   const startingRefreshToken = getRefreshToken()
   const startingAccessToken = getAccessToken()
   if (!startingRefreshToken) {
@@ -216,6 +217,7 @@ export async function refreshSharedSessionTokens(
   }
 
   return runWithCrossTabRefreshLock(async () => {
+    if (startingBackend !== resolveApiBaseUrl()) return readStoredSessionTokens()
     const adoptedTokens = readRotatedSharedSessionTokens(startingRefreshToken, startingAccessToken)
     if (adoptedTokens) {
       return adoptedTokens
@@ -230,6 +232,11 @@ export async function refreshSharedSessionTokens(
 
       try {
         const nextTokens = await request(refreshToken)
+        // Login, logout and backend selection can change stored credentials
+        // while this HTTP call is in flight, independently of the refresh lock.
+        if (startingBackend !== resolveApiBaseUrl() || refreshToken !== getRefreshToken() || attemptAccessToken !== getAccessToken()) {
+          return readStoredSessionTokens()
+        }
         if (!nextTokens?.accessToken || !nextTokens.refreshToken) {
           break
         }
@@ -238,6 +245,7 @@ export async function refreshSharedSessionTokens(
         setRefreshToken(nextTokens.refreshToken)
         return nextTokens
       } catch (error) {
+        if (startingBackend !== resolveApiBaseUrl()) return readStoredSessionTokens()
         if (!hasRejectedRefreshStatus(error)) {
           throw error
         }

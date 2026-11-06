@@ -2,10 +2,20 @@ package config
 
 import (
 	"errors"
+	"math"
 	"net/url"
 	"strconv"
 	"strings"
+	"time"
 )
+
+// WorkspaceEventRetention converts the configured hours to a safe pruning interval.
+func (c *Config) WorkspaceEventRetention() (time.Duration, error) {
+	if c.SyncRetentionWindow <= 0 || int64(c.SyncRetentionWindow) > math.MaxInt64/int64(time.Hour) {
+		return 0, errors.New("SYNC_RETENTION_WINDOW must be a positive number of hours within the time.Duration range")
+	}
+	return time.Duration(c.SyncRetentionWindow) * time.Hour, nil
+}
 
 // Validate checks startup settings without including credential values in errors.
 // Load remains usable by tools and tests that only need configuration defaults.
@@ -15,6 +25,9 @@ func (c *Config) Validate() error {
 		if !valid {
 			problems = append(problems, errors.New(message))
 		}
+	}
+	if _, err := c.WorkspaceEventRetention(); err != nil {
+		problems = append(problems, err)
 	}
 	for name, value := range map[string]string{"PORT": c.Port, "METRICS_PORT": c.MetricsPort} {
 		port, err := strconv.Atoi(value)

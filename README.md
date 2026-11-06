@@ -131,6 +131,7 @@ Key configuration options:
 | `VAPID_SUBJECT` | Web Push subject (`mailto:` or `https:`) | — |
 | `PUSH_RATE_LIMIT_WINDOW` | In-memory per-user push rate limit window | `1s` |
 | `PUSH_TTL_SECONDS` | Web Push TTL (seconds) | `60` |
+| `DAYOFFS_ENABLED` | Set to `true` to show the Dayoffs calendar in web and desktop clients. The Dayoffs API is available in either setting. | `false` |
 | `BOT_API_ENABLED` | Feature flag for the `/api/bot/v1` HTTP API (see [BOT_API.md](BOT_API.md)) | `true` |
 | `BOT_API_MAX_WAIT_SECONDS` | Server-side cap on `/api/bot/v1/events` `wait_seconds` | `30` |
 | `BOT_API_EVENTS_MAX_LIMIT` | Cap on `/api/bot/v1/events` `limit` | `500` |

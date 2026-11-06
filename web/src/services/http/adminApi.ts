@@ -1,5 +1,5 @@
 import { AxiosError } from 'axios'
-import { createAuthenticatedClient } from './client'
+import { bindRequestSession, createAuthenticatedClient, type RequestSession } from './client'
 
 const http = createAuthenticatedClient()
 
@@ -73,6 +73,36 @@ export interface CreateChannelPayload {
 
 export interface RenameChannelPayload {
   name: string
+}
+
+// ---- Maintenance ----
+
+export interface CleanupPolicy {
+  workspace_event_retention_hours: number
+  bootstrap_session_ttl: string
+  push_subscription_inactivity_days: number
+}
+
+export interface CleanupResult {
+  workspace_events: number
+  bootstrap_sessions: number
+  push_subscriptions: number
+}
+
+const cleanupPath = '/api/admin/maintenance/cleanup'
+
+export async function adminGetCleanupPolicy(session: RequestSession): Promise<CleanupPolicy> {
+  try {
+    const { data } = await http.get<CleanupPolicy>(cleanupPath, bindRequestSession(session))
+    return data
+  } catch (e) { handleError(e) }
+}
+
+export async function adminClearUnnecessaryData(session: RequestSession): Promise<CleanupResult> {
+  try {
+    const { data } = await http.post<CleanupResult>(cleanupPath, undefined, bindRequestSession(session))
+    return data
+  } catch (e) { handleError(e) }
 }
 
 // ---- Users ----
@@ -154,5 +184,85 @@ export async function adminGetLogs(lines?: number): Promise<AdminLog[]> {
       params: lines ? { lines } : undefined,
     })
     return data
+  } catch (e) { handleError(e) }
+}
+
+// ---- OpenSpec Analytics ----
+
+export interface AnalyticsAnalysis {
+  analysis_id: string
+  task_id: string
+  task_key: string
+  caption: string
+  initiator_id: string
+  initiator_name: string
+  phase: string
+  reset_requested_at: string | null
+}
+
+export interface AnalyticsPoolSlot {
+  slot: string
+  generation: string
+  control_revision: string
+  in_capacity: boolean
+  draining: boolean
+  state: 'free' | 'preparing' | 'busy' | 'waiting_user' | 'releasing' | 'recovering' | 'quarantined' | 'resetting'
+  state_since: string | null
+  analysis_id?: string
+  phase?: string
+  action?: string
+  error_code?: string
+  sync?: { stage: 'fetch' | 'checkout'; completed: number; total: number }
+}
+
+export interface AnalyticsPoolReset {
+  analysis_id: string
+  slot?: string
+  generation?: string
+  step: string
+  blocker_code?: string
+}
+
+export type AnalyticsAdminRequest =
+  | { kind: 'stop' | 'reset'; operation_id: string; task_id: string; analysis_id: string }
+  | { kind: 'drain' | 'enable'; operation_id: string; pool_id: string; slot: string; generation: string; control_revision: string }
+
+export type AnalyticsAdminAction = AnalyticsAdminRequest & {
+  requested_by: string
+  requester_name: string
+  task_key?: string
+  caption?: string
+  requested_at: string
+  acknowledged_at: string | null
+  completed_at: string | null
+  status: 'pending' | 'acknowledged' | 'completed' | 'failed'
+  outcome?: string
+}
+
+export interface AnalyticsAdminSnapshot {
+  worker: { state: 'unreported' | 'fresh' | 'stale'; pool_id?: string; received_at: string | null; fresh_for_ms?: number }
+  pool: {
+    capacity: number
+    available: number
+    slots: AnalyticsPoolSlot[]
+    queue: { analysis_id: string; affinity_slot?: string; enqueued_at: string | null; reason: string }[]
+    resets: AnalyticsPoolReset[]
+  } | null
+  analyses: AnalyticsAnalysis[]
+  activity: AnalyticsAdminAction[]
+}
+
+const analyticsPath = '/api/admin/openspec-analytics'
+const analyticsRequestTimeout = { timeout: 10_000 }
+
+export async function adminGetAnalytics(): Promise<AnalyticsAdminSnapshot> {
+  try {
+    return (await http.get<AnalyticsAdminSnapshot>(analyticsPath, analyticsRequestTimeout)).data
+  } catch (e) { handleError(e) }
+}
+
+export async function adminOperateAnalytics(request: AnalyticsAdminRequest, session: RequestSession): Promise<AnalyticsAdminAction> {
+  try {
+    return (await http.post<AnalyticsAdminAction>(analyticsPath + '/actions', request, { ...analyticsRequestTimeout, ...bindRequestSession(session) })).data
   } catch (e) { handleError(e) }
 }

@@ -441,3 +441,14 @@ func TestCanReceiveEvent_SelfScopedReadAndNotificationEvents(t *testing.T) {
 	}
 	assert.False(t, svc.CanReceiveEvent(context.Background(), principal, notifEvt))
 }
+
+func TestCanReceiveEvent_AnalyticsWorkIsBotOnly(t *testing.T) {
+	svc := newTestService(t, newFakeUserRepo(), newFakeSessionRepo())
+	principal := auth.Principal{UserID: uuid.New(), Role: "member"}
+	work := &packetspb.ServerEvent{EventType: packetspb.EventType_EVENT_TYPE_ANALYTICS_INPUT_CREATED, Payload: &packetspb.ServerEvent_AnalyticsInputCreated{AnalyticsInputCreated: &packetspb.AnalyticsInputCreatedEvent{SessionId: uuid.NewString(), TaskId: uuid.NewString(), AssignedBotId: uuid.NewString()}}}
+	require.False(t, svc.CanReceiveEvent(context.Background(), principal, work))
+	admitted, _ := svc.CanReceiveEventWithConversationAccess(principal, work, nil, nil)
+	require.False(t, admitted)
+	update := &packetspb.ServerEvent{EventType: packetspb.EventType_EVENT_TYPE_ANALYTICS_SESSION_UPDATED, Payload: &packetspb.ServerEvent_AnalyticsSessionUpdated{AnalyticsSessionUpdated: &packetspb.AnalyticsSessionUpdatedEvent{SessionId: uuid.NewString(), TaskId: uuid.NewString()}}}
+	require.True(t, svc.CanReceiveEvent(context.Background(), principal, update))
+}

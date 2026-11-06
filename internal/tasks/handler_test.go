@@ -144,3 +144,17 @@ func TestTaskCommentUpdate_InvalidRequestBody(t *testing.T) {
 	assert.Equal(t, http.StatusBadRequest, rec.Code)
 	assert.Contains(t, rec.Body.String(), "invalid request body")
 }
+
+func TestTasksItemDelegatesAnalyticRoute(t *testing.T) {
+	h := &Handler{}
+	called := false
+	h.SetAnalyticsHandler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		called = true
+		assert.Equal(t, "/api/tasks/11111111-1111-1111-1111-111111111111/analytics", r.URL.Path)
+		w.WriteHeader(204)
+	}))
+	response := httptest.NewRecorder()
+	h.tasksItem(response, httptest.NewRequest(http.MethodGet, "/api/tasks/11111111-1111-1111-1111-111111111111/analytics", nil), auth.Principal{})
+	assert.True(t, called)
+	assert.Equal(t, 204, response.Code)
+}

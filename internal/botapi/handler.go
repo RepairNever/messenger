@@ -44,6 +44,10 @@ type botHandler func(w http.ResponseWriter, r *http.Request, p auth.Principal)
 // (Go 1.25 ServeMux picks the longest match), so registration order carries
 // no weight; the comment order mirrors the route table in BOT_API.md.
 func (h *Handler) RegisterRoutes(mux *http.ServeMux) {
+	mux.HandleFunc("/api/bot/v1/analytics/pool/", h.requireAuth(h.analyticsPool))
+	mux.HandleFunc("/api/bot/v1/features", h.requireAuth(h.analyticsRouter))
+	mux.HandleFunc("/api/bot/v1/analytics/sessions", h.requireAuth(h.analyticsRouter))
+	mux.HandleFunc("/api/bot/v1/analytics/sessions/", h.requireAuth(h.analyticsRouter))
 	mux.HandleFunc("/api/bot/v1/events", h.requireAuth(h.events))
 	mux.HandleFunc("/api/bot/v1/me", h.requireAuth(h.me))
 	mux.HandleFunc("/api/bot/v1/channels", h.requireAuth(h.channelsDiscover))
@@ -69,22 +73,22 @@ func (h *Handler) requireAuth(next botHandler) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		token := httputil.BearerToken(r)
 		if token == "" {
-			httputil.WriteJSON(w, http.StatusUnauthorized, httputil.ErrorBody("missing token"))
+			httputil.WriteJSON(w, http.StatusUnauthorized, map[string]string{"error": "missing token", "code": "unauthorized"})
 			return
 		}
 		principal, err := h.svc.integrations.VerifyToken(r.Context(), token)
 		if err != nil {
 			if errors.Is(err, integrations.ErrUnauthorized) {
-				httputil.WriteJSON(w, http.StatusUnauthorized, httputil.ErrorBody("invalid token"))
+				httputil.WriteJSON(w, http.StatusUnauthorized, map[string]string{"error": "invalid token", "code": "unauthorized"})
 				return
 			}
 			h.log.Error("botapi: verify token", zap.Error(err))
-			httputil.WriteJSON(w, http.StatusInternalServerError, httputil.ErrorBody("internal error"))
+			httputil.WriteJSON(w, http.StatusInternalServerError, map[string]string{"error": "internal error", "code": "internal_error"})
 			return
 		}
 		if !h.svc.allowRequest(principal.UserID) {
 			w.Header().Set("Retry-After", "1")
-			httputil.WriteJSON(w, http.StatusTooManyRequests, httputil.ErrorBody("rate limit exceeded"))
+			httputil.WriteJSON(w, http.StatusTooManyRequests, map[string]string{"error": "rate limit exceeded", "code": "rate_limited"})
 			return
 		}
 		next(w, r, principal)
@@ -646,7 +650,7 @@ func (h *Handler) taskServiceError(w http.ResponseWriter, err error) {
 		httputil.WriteJSON(w, http.StatusConflict, httputil.ErrorBody(err.Error()))
 	default:
 		h.log.Error("botapi: task service", zap.Error(err))
-		httputil.WriteJSON(w, http.StatusInternalServerError, httputil.ErrorBody("internal error"))
+		httputil.WriteJSON(w, http.StatusInternalServerError, map[string]string{"error": "internal error", "code": "internal_error"})
 	}
 }
 
@@ -848,7 +852,7 @@ func (h *Handler) events(w http.ResponseWriter, r *http.Request, p auth.Principa
 
 func (h *Handler) internalError(w http.ResponseWriter, where string, err error) {
 	h.log.Error("botapi: "+where, zap.Error(err))
-	httputil.WriteJSON(w, http.StatusInternalServerError, httputil.ErrorBody("internal error"))
+	httputil.WriteJSON(w, http.StatusInternalServerError, map[string]string{"error": "internal error", "code": "internal_error"})
 }
 
 func entityKindFromDTO(kind string) (chat.MessageEntityKind, bool) {

@@ -784,6 +784,9 @@ func (s *Service) CanReceiveEventWithConversationAccess(
 	hasConversation func(conversationID string) bool,
 	grantConversation func(conversationID string),
 ) (bool, string) {
+	if evt.GetAnalyticsInputCreated() != nil {
+		return false, "bot_only"
+	}
 	if evt.GetSpreadsheetChanged() != nil {
 		// Document access is independent of the conversation cache and must be
 		// checked against current membership, including after revocation.
@@ -835,6 +838,9 @@ func (s *Service) CanReceiveEventWithConversationAccess(
 // For channel-scoped events (conversation_id set), it verifies channel membership.
 // For workspace-wide events (conversation_id empty), all authenticated users can receive.
 func (s *Service) CanReceiveEvent(ctx context.Context, principal Principal, evt *packetspb.ServerEvent) bool {
+	if evt.GetAnalyticsInputCreated() != nil {
+		return false
+	}
 	if payload := evt.GetSpreadsheetChanged(); payload != nil {
 		if s.queries == nil {
 			return false

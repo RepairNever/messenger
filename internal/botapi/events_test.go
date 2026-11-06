@@ -114,7 +114,7 @@ func TestAdmitEvent_Rules(t *testing.T) {
 
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			_, ok := svc.admitEvent(&tc.evt, botID, memberships)
+			_, ok := svc.admitEvent(context.Background(), &tc.evt, botID, memberships)
 			assert.Equal(t, tc.admissible, ok)
 		})
 	}
@@ -136,7 +136,7 @@ func TestAdmitEvent_TaskCommentCreatedPayloadRenders(t *testing.T) {
 		}},
 	})
 
-	dto, ok := svc.admitEvent(&evt, botID, map[uuid.UUID]bool{})
+	dto, ok := svc.admitEvent(context.Background(), &evt, botID, map[uuid.UUID]bool{})
 	require.True(t, ok)
 	assert.Equal(t, evt.Seq, dto.EventSeq)
 	assert.Equal(t, "task_comment_created", dto.EventType)

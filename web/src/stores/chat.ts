@@ -1,3 +1,4 @@
+import { useAnalyticsStore } from '@/stores/analytics'
 import { defineStore } from 'pinia'
 import { ref, computed, watch } from 'vue'
 import type { Timestamp } from '@bufbuild/protobuf/wkt'
@@ -3669,6 +3670,11 @@ export const useChatStore = defineStore('chat', () => {
         break
       case 'taskStatusChanged':
         emitTaskStatusChangedNotification(evt.payload.value)
+        break
+      case 'analyticsSessionUpdated':
+        void useAnalyticsStore().applyInvalidation(
+          evt.payload.value.sessionId, evt.payload.value.revision.toString(), evt.payload.value.taskId, evt.payload.value.removed,
+        )
         break
       case 'taskCommentCreated':
         for (const handler of taskCommentCreatedHandlers) {

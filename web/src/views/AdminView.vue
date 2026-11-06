@@ -1,15 +1,5 @@
 <template>
-  <div class="flex h-screen overflow-hidden">
-    <!-- Sidebar -->
-    <ResizableSidebar
-      storage-key="msgnr:sidebar-width:chat:v1"
-      :default-width="240"
-      :min-width="220"
-      :max-width="420"
-    >
-      <AppSidebar />
-    </ResizableSidebar>
-
+  <div class="flex min-h-0 flex-1 overflow-hidden">
     <!-- Admin panel -->
     <div class="flex-1 min-w-0 flex flex-col bg-chat-bg">
 
@@ -22,11 +12,11 @@
       </header>
 
       <!-- Tab nav -->
-      <div class="flex gap-0 border-b border-chat-border px-6 shrink-0">
+      <div class="flex overflow-x-auto border-b border-chat-border px-2 sm:px-6 shrink-0">
         <button
-          v-for="tab in tabs"
+          v-for="tab in visibleTabs"
           :key="tab.id"
-          class="px-4 py-3 text-sm font-medium transition-colors border-b-2 -mb-px"
+          class="shrink-0 px-4 py-3 text-sm font-medium transition-colors border-b-2 -mb-px"
           :class="activeTab === tab.id
             ? 'text-white border-accent'
             : 'text-gray-400 border-transparent hover:text-gray-200'"
@@ -225,6 +215,11 @@
 
         <!-- Dictionaries tab -->
         <DictionariesTab v-if="activeTab === 'dictionaries'" />
+
+        <OpenSpecAnalyticsTab v-if="canViewAnalytics && activeTab === 'analytics'" />
+        <KeepAlive v-if="isAdmin" :key="operations.scope">
+          <MaintenanceTab v-if="activeTab === 'maintenance'" :actor="operations.actor" />
+        </KeepAlive>
 
         <!-- Logs tab -->
         <div v-if="activeTab === 'logs'">
@@ -526,13 +521,14 @@
 
 <script setup lang="ts">
 import { ref, computed, onMounted, watch } from 'vue'
-import ResizableSidebar from '@/components/ResizableSidebar.vue'
-import AppSidebar from '@/components/AppSidebar.vue'
+import MaintenanceTab from '@/components/admin/MaintenanceTab.vue'
+import OpenSpecAnalyticsTab from '@/components/admin/OpenSpecAnalyticsTab.vue'
+import { useAdminAnalyticsStore } from '@/stores/adminAnalytics'
+import { useAnalyticsStore } from '@/stores/analytics'
 import TemplatesTab from '@/components/admin/TemplatesTab.vue'
 import StatusesTab from '@/components/admin/StatusesTab.vue'
 import DictionariesTab from '@/components/admin/DictionariesTab.vue'
 import UserAvatar from '@/components/UserAvatar.vue'
-import { useWsStore } from '@/stores/ws'
 import { useChatStore } from '@/stores/chat'
 import { useAuthStore } from '@/stores/auth'
 import {
@@ -540,11 +536,11 @@ import {
   adminSetNeedChangePassword,
   adminListChannels, adminCreateChannel, adminDeleteChannel,
   adminRenameChannel,
-  adminGetLogs,
+  adminGetLogs, adminGetAnalytics,
   type AdminUser, type AdminChannel, type AdminLog,
 } from '@/services/http/adminApi'
 
-type AdminTab = 'users' | 'channels' | 'templates' | 'statuses' | 'dictionaries' | 'logs'
+type AdminTab = 'users' | 'channels' | 'templates' | 'statuses' | 'dictionaries' | 'logs' | 'analytics' | 'maintenance'
 const tabs: { id: AdminTab; label: string }[] = [
   { id: 'users',        label: 'Users' },
   { id: 'channels',     label: 'Channels' },
@@ -552,26 +548,56 @@ const tabs: { id: AdminTab; label: string }[] = [
   { id: 'statuses',     label: 'Statuses' },
   { id: 'dictionaries', label: 'Dictionaries' },
   { id: 'logs',         label: 'Logs' },
+  { id: 'analytics',    label: 'OpenSpec Analytics' },
+  { id: 'maintenance',  label: 'Maintenance' },
 ]
 const activeTab = ref<AdminTab>('users')
-const wsStore = useWsStore()
 const chatStore = useChatStore()
 const authStore = useAuthStore()
-
-chatStore.registerWsHandlers()
-
-watch(() => authStore.user, (u) => {
-  if (u) chatStore.registerUserIdentity(u.id, u.displayName ?? u.email, u.email, u.avatarUrl)
-}, { immediate: true })
-
-watch(() => wsStore.state, (state) => {
-  if (state === 'AUTH_COMPLETE') {
-    chatStore.startRealtimeFlow()
-  }
+const analytics = useAnalyticsStore()
+const operations = useAdminAnalyticsStore()
+operations.currentScope()
+const users = ref<AdminUser[]>([])
+const selfRecord = computed(() => users.value.find(u => u.id === operations.actor))
+const isAdmin = computed(() => {
+  const self = selfRecord.value
+  return ['admin', 'owner'].includes(authStore.effectiveRole ?? '') &&
+    (!self || (self.status === 'active' && ['admin', 'owner'].includes(self.role)))
 })
+const canViewAnalytics = computed(() => isAdmin.value && analytics.enabled && !operations.denied)
+const visibleTabs = computed(() => tabs.filter(tab => {
+  if (tab.id === 'maintenance') return isAdmin.value
+  if (tab.id === 'analytics') return canViewAnalytics.value
+  return true
+}))
+watch(isAdmin, allowed => {
+  if (allowed) void analytics.refreshFeatures()
+  else if (activeTab.value === 'maintenance') activeTab.value = 'users'
+}, { immediate: true })
+watch(canViewAnalytics, allowed => { if (!allowed && activeTab.value === 'analytics') activeTab.value = 'users' })
+watch(() => operations.denied, denied => { if (denied) void analytics.refreshFeatures() })
+
+// The effective feature is shared by all users. A successful admin request is
+// the authority for restoring this account after a role or status rejection.
+let checkingScope: number | undefined
+async function verifyDeniedAccess() {
+  if (!operations.denied || !isAdmin.value || !analytics.enabled) return
+  const scope = operations.currentScope()
+  if (checkingScope === scope) return
+  checkingScope = scope
+  try {
+    await adminGetAnalytics()
+    if (scope === operations.currentScope() && isAdmin.value && analytics.enabled) operations.denied = false
+  } catch { /* Keep the server denial until access is confirmed. */ }
+  finally { if (checkingScope === scope) checkingScope = undefined }
+}
+watch([isAdmin, () => authStore.sessionRole, () => analytics.enabled], () => { void verifyDeniedAccess() })
+async function userEligibilityChanged() {
+  await analytics.refreshFeatures()
+  await verifyDeniedAccess()
+}
 
 // ---- Users ----
-const users       = ref<AdminUser[]>([])
 const usersLoading = ref(false)
 const usersError  = ref<string | null>(null)
 const actionLoading = ref<string | null>(null)
@@ -597,7 +623,7 @@ async function blockUser(id: string) {
   actionLoading.value = id
   try {
     await adminBlockUser(id)
-    await loadUsers()
+    await Promise.all([loadUsers(), userEligibilityChanged()])
   } catch { /* ignore */ } finally {
     actionLoading.value = null
   }
@@ -607,7 +633,7 @@ async function unblockUser(id: string) {
   actionLoading.value = id
   try {
     await adminUnblockUser(id)
-    await loadUsers()
+    await Promise.all([loadUsers(), userEligibilityChanged()])
   } catch { /* ignore */ } finally {
     actionLoading.value = null
   }
@@ -664,10 +690,12 @@ async function submitEditUser() {
         ? { integration_token: editUserForm.value.integration_token }
         : {}),
     }
+    const previousRole = editingUser.value.role
     const updated = await adminUpdateUser(editingUser.value.id, payload)
     const idx = users.value.findIndex(u => u.id === updated.id)
     if (idx !== -1) users.value[idx] = updated
     editUserOpen.value = false
+    if (updated.role !== previousRole) await userEligibilityChanged()
   } catch (e: unknown) {
     editUserError.value = e instanceof Error ? e.message : 'Failed to save'
   } finally {
@@ -836,13 +864,9 @@ function formatLogTime(t: string): string {
   }
 }
 
-onMounted(() => {
-  loadUsers()
-  // Only kick off realtime flow if already at AUTH_COMPLETE on mount.
-  // See MainView.vue for rationale — the watch() handles post-mount transitions.
-  if (wsStore.state === 'AUTH_COMPLETE') {
-    chatStore.startRealtimeFlow()
-  }
+onMounted(async () => {
+  await loadUsers()
+  if (!usersError.value) await verifyDeniedAccess()
 })
 
 watch(activeTab, (tab) => {

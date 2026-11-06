@@ -182,7 +182,7 @@ func (s *Service) scanOnce(ctx context.Context, botUserID uuid.UUID, afterSeq in
 		if len(admitted) == limit {
 			break
 		}
-		dto, ok := s.admitEvent(&rows[i], botUserID, memberships)
+		dto, ok := s.admitEvent(ctx, &rows[i], botUserID, memberships)
 		if !ok {
 			continue
 		}
@@ -220,9 +220,21 @@ func nextCursorAfter(afterSeq int64, admitted []eventDTO, scanned int, rows []ev
 
 // admitEvent applies the stream admission rules and renders the DTO for
 // admissible events.
-func (s *Service) admitEvent(evt *events.StoredEvent, botUserID uuid.UUID, memberships map[uuid.UUID]bool) (eventDTO, bool) {
+func (s *Service) admitEvent(ctx context.Context, evt *events.StoredEvent, botUserID uuid.UUID, memberships map[uuid.UUID]bool) (eventDTO, bool) {
 	admissible := false
 	switch evt.EventType {
+	case "analytics_input_created", "analytics_session_updated":
+		if s.analytics != nil && evt.Proto != nil {
+			sessionID := evt.Proto.GetAnalyticsSessionUpdated().GetSessionId()
+			if input := evt.Proto.GetAnalyticsInputCreated(); input != nil {
+				if input.GetAssignedBotId() != botUserID.String() {
+					return eventDTO{}, false
+				}
+				sessionID = input.GetSessionId()
+			}
+			id, err := uuid.Parse(sessionID)
+			admissible = err == nil && s.analytics.AuthorizeBot(ctx, id, botUserID) == nil
+		}
 	case "task_comment_created":
 		// Task data is org-wide readable today, same posture as the
 		// documented integration endpoints.

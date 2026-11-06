@@ -474,11 +474,14 @@ func (s *Service) sendToUserSync(userID string, payload PushPayload) {
 	}
 }
 
+// SubscriptionRetention is the inactivity period used by automatic and manual cleanup.
+const SubscriptionRetention = 30 * 24 * time.Hour
+
 // CleanupStaleSubscriptions removes subscriptions not used for 30 days.
 // Should be called periodically (e.g., daily).
 func (s *Service) CleanupStaleSubscriptions(ctx context.Context) error {
-	cutoff := time.Now().Add(-30 * 24 * time.Hour)
-	return s.q.DeleteStalePushSubscriptions(ctx, cutoff)
+	_, err := s.q.DeleteStalePushSubscriptions(ctx, time.Now().Add(-SubscriptionRetention))
+	return err
 }
 
 // ---------------------------------------------------------------------------

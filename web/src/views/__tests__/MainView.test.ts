@@ -12,6 +12,10 @@ import {
   ServerEventSchema,
 } from '@/shared/proto/packets_pb'
 import { useAuthStore } from '@/stores/auth'
+import { useAnalyticsStore } from '@/stores/analytics'
+import { apiGetFeatures, type FeatureFlags } from '@/services/http/analyticsApi'
+import { dayoffsList } from '@/services/http/dayoffsApi'
+import appRouter from '@/router'
 import { useTasksStore } from '@/stores/tasks'
 import { useDocumentsStore } from '@/stores/documents'
 import { useWsStore } from '@/stores/ws'
@@ -25,6 +29,16 @@ import { storage } from '@/services/storage/storageAdapter'
 import * as chatApi from '@/services/http/chatApi'
 import { toNotificationOpenMessage } from '@/services/notificationOpen'
 import MainView from '@/views/MainView.vue'
+
+vi.mock('@/services/http/analyticsApi', async original => ({
+  ...await original<typeof import('@/services/http/analyticsApi')>(),
+  apiGetFeatures: vi.fn(),
+}))
+vi.mock('@/services/http/dayoffsApi', async original => ({
+  ...await original<typeof import('@/services/http/dayoffsApi')>(),
+  dayoffsList: vi.fn(),
+}))
+const baseFeatures = { openspec_analytics: false, analytics_api_version: 1 }
 
 const orchestratorMocks = vi.hoisted(() => ({
   logout: vi.fn<() => Promise<void>>(),
@@ -398,6 +412,8 @@ describe('MainView server unavailable state', () => {
     useOfflineQueue().clear()
     pinia = createPinia()
     setActivePinia(pinia)
+    vi.mocked(apiGetFeatures).mockReset().mockResolvedValue(baseFeatures)
+    vi.mocked(dayoffsList).mockReset().mockResolvedValue({ employees: [], records: [], yearTotals: [] })
     serviceWorkerContainerMock = createServiceWorkerContainerMock()
     Object.defineProperty(navigator, 'serviceWorker', {
       configurable: true,
@@ -1193,28 +1209,71 @@ describe('MainView server unavailable state', () => {
     expect(wrapper.find('[data-testid="documents-sidebar"]').exists()).toBe(true)
   })
 
-  it('opens the Dayoffs route when the Dayoffs rail button is clicked', async () => {
-    const router = createMainRouter()
-    router.push('/')
-    await router.isReady()
+  it.each(['disabled', 'missing', 'unavailable'])('hides Dayoffs and redirects a direct link when the flag is %s', async state => {
+    await appRouter.push('/login')
+    useAuthStore().authState = 'AUTHENTICATED'
+    if (state === 'unavailable') vi.mocked(apiGetFeatures).mockRejectedValue(new Error('Offline'))
+    if (state === 'disabled') vi.mocked(apiGetFeatures).mockResolvedValue({ ...baseFeatures, dayoffs: false })
+    await appRouter.push('/dayoffs')
+    const wrapper = mountAtRoute(appRouter)
+    expect(appRouter.currentRoute.value.name).toBe('main')
+    expect(wrapper.find('[data-testid="mode-dayoffs"]').exists()).toBe(false)
+    expect(wrapper.find('[data-testid="dayoffs-mode"]').exists()).toBe(false)
+    expect(dayoffsList).not.toHaveBeenCalled()
+    wrapper.unmount()
+  })
 
-    const wrapper = mountAtRoute(router)
+  it('waits for a shared feature request before opening a Dayoffs direct link', async () => {
+    await appRouter.push('/login')
+    useAuthStore().authState = 'AUTHENTICATED'
+    let resolve!: (features: FeatureFlags) => void
+    vi.mocked(apiGetFeatures).mockReturnValueOnce(new Promise(done => { resolve = done }))
+    await appRouter.push('/')
+    const wrapper = mountAtRoute(appRouter)
+    const navigation = appRouter.push('/dayoffs')
+    await flushAsyncWork()
+    expect(appRouter.currentRoute.value.name).toBe('main')
+    expect(wrapper.find('[data-testid="mode-dayoffs"]').exists()).toBe(false)
+    expect(dayoffsList).not.toHaveBeenCalled()
+    expect(apiGetFeatures).toHaveBeenCalledTimes(1)
+
+    resolve({ ...baseFeatures, dayoffs: true })
+    await navigation
+    await vi.waitFor(() => expect(dayoffsList).toHaveBeenCalledTimes(1))
+    expect(appRouter.currentRoute.value.name).toBe('dayoffs')
+    expect(wrapper.get('[data-testid="dayoffs-mode"]').isVisible()).toBe(true)
+    wrapper.unmount()
+  })
+
+  it('opens Dayoffs from the rail and returns to chat when reconnect disables it', async () => {
+    await appRouter.push('/login')
+    useAuthStore().authState = 'AUTHENTICATED'
+    vi.mocked(apiGetFeatures).mockResolvedValue({ ...baseFeatures, dayoffs: true })
+    await appRouter.push('/')
+    const wrapper = mountAtRoute(appRouter)
 
     await wrapper.get('[data-testid="mode-dayoffs"]').trigger('click')
     await flushAsyncWork()
 
-    expect(router.currentRoute.value.name).toBe('dayoffs')
+    expect(appRouter.currentRoute.value.name).toBe('dayoffs')
     expect(wrapper.find('[data-testid="dayoffs-mode"]').exists()).toBe(true)
     expect(wrapper.get('[data-testid="mode-dayoffs"]').classes()).toContain('bg-sidebar-active')
+    vi.mocked(apiGetFeatures).mockResolvedValue({ ...baseFeatures, dayoffs: false })
+    await useAnalyticsStore().reconnect()
+    await flushAsyncWork()
+    expect(appRouter.currentRoute.value.name).toBe('main')
+    expect(wrapper.find('[data-testid="mode-dayoffs"]').exists()).toBe(false)
+    expect(wrapper.find('[data-testid="dayoffs-mode"]').exists()).toBe(false)
+    wrapper.unmount()
   })
 
   it('toggles the Dayoffs sidebar from the collapse button', async () => {
-    const router = createMainRouter()
-    router.push('/dayoffs')
-    await router.isReady()
-
-    const wrapper = mountAtRoute(router)
-    await flushUi()
+    await appRouter.push('/login')
+    useAuthStore().authState = 'AUTHENTICATED'
+    vi.mocked(apiGetFeatures).mockResolvedValue({ ...baseFeatures, dayoffs: true })
+    await appRouter.push('/dayoffs')
+    const wrapper = mountAtRoute(appRouter)
+    await vi.waitFor(() => expect(dayoffsList).toHaveBeenCalledTimes(1))
 
     expect(wrapper.find('[data-testid="dayoffs-sidebar"]').exists()).toBe(true)
 
@@ -1228,6 +1287,7 @@ describe('MainView server unavailable state', () => {
     await flushUi()
 
     expect(wrapper.find('[data-testid="dayoffs-sidebar"]').exists()).toBe(true)
+    wrapper.unmount()
   })
 
   it('reopens the active mode sidebar without changing the current sub-route', async () => {

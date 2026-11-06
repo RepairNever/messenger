@@ -2,6 +2,8 @@ import { describe, it, expect, vi, beforeEach } from 'vitest'
 import { setActivePinia, createPinia } from 'pinia'
 import { useAuthStore } from '@/stores/auth'
 import { useDayoffsStore } from '@/stores/dayoffs'
+import { useFeaturesStore } from '@/stores/features'
+import * as featuresApi from '@/services/http/analyticsApi'
 import * as authApi from '@/services/http/authApi'
 import * as tokenStorage from '@/services/storage/tokenStorage'
 import { saveLastAppliedEventSeq, loadLastAppliedEventSeq } from '@/services/storage/syncStateStorage'
@@ -363,6 +365,27 @@ describe('authStore.refresh', () => {
 })
 
 describe('authStore.logout', () => {
+  it('clears Dayoffs visibility and ignores a feature response that arrives after logout', async () => {
+    const flags = { dayoffs: true, openspec_analytics: false, analytics_api_version: 1 }
+    const request = vi.spyOn(featuresApi, 'apiGetFeatures').mockResolvedValue(flags)
+    try {
+      const features = useFeaturesStore()
+      await features.refresh()
+      expect(features.dayoffsEnabled).toBe(true)
+
+      const delayed = createDeferred<typeof flags>()
+      request.mockReturnValueOnce(delayed.promise)
+      const refresh = features.refresh()
+      useAuthStore().clearSession()
+      expect(features.dayoffsEnabled).toBeNull()
+      delayed.resolve(flags)
+      await refresh
+      expect(features.dayoffsEnabled).toBeNull()
+    } finally {
+      request.mockRestore()
+    }
+  })
+
   it('clears the in-memory Dayoffs calendar with the session', () => {
     const dayoffsStore = useDayoffsStore()
     dayoffsStore.employees = [{ id: 'other-user', displayName: 'Other User', avatarUrl: '' }]

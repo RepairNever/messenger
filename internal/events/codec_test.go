@@ -158,3 +158,11 @@ func TestTaskCommentCreatedCodecAndValidation(t *testing.T) {
 	require.NoError(t, ValidateEventTypePayload("task_comment_created", evt))
 	require.Error(t, ValidateEventTypePayload("task_comment_created", &packetspb.ServerEvent{EventType: packetspb.EventType_EVENT_TYPE_TASK_COMMENT_CREATED}))
 }
+
+func TestBuildServerEventFromStored_Analytics(t *testing.T) {
+	for _, kind := range []string{"analytics_input_created", "analytics_session_updated"} {
+		event, err := buildServerEventFromStored(kind, "11111111-1111-1111-1111-111111111111", "", time.Now().UTC(), []byte(`{"sessionId":"a","taskId":"t"}`))
+		require.NoError(t, err)
+		require.NoError(t, ValidateEventTypePayload(kind, event))
+	}
+}

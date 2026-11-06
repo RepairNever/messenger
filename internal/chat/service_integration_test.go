@@ -1322,6 +1322,39 @@ func TestIntegration_CreateOrOpenDirectMessage_ReusesExistingPair(t *testing.T) 
 	assert.Equal(t, 2, memberCount)
 }
 
+func TestIntegration_CreateOrOpenDirectMessage_ConcurrentBotAndHumanOpen(t *testing.T) {
+	pool, _ := testdb.New(t)
+	ctx := context.Background()
+	svc := chat.NewService(pool, events.NewStore(pool))
+	bot := seedChatUserWithAttrs(t, ctx, pool, "Bot", "bot", "active")
+	human := seedChatUserWithAttrs(t, ctx, pool, "Human", "member", "active")
+	type opened struct {
+		dm  chat.CreateDMResult
+		err error
+	}
+	results := make(chan opened, 8)
+	start := make(chan struct{})
+	for i := 0; i < cap(results); i++ {
+		from, to := human, bot
+		if i%2 == 0 {
+			from, to = bot, human
+		}
+		go func() {
+			<-start
+			dm, err := svc.CreateOrOpenDirectMessage(ctx, from, to)
+			results <- opened{dm, err}
+		}()
+	}
+	close(start)
+	channels := map[uuid.UUID]bool{}
+	for i := 0; i < cap(results); i++ {
+		r := <-results
+		require.NoError(t, r.err)
+		channels[r.dm.DM.ConversationID] = true
+	}
+	require.Len(t, channels, 1)
+}
+
 func TestIntegration_CreateOrOpenEncryptedDirectMessage_CreatesSeparateSibling(t *testing.T) {
 	pool, _ := testdb.New(t)
 	ctx := context.Background()

@@ -1,3 +1,4 @@
+import { useAnalyticsStore } from '@/stores/analytics'
 import { computed, ref } from 'vue'
 import { useAuthStore } from '@/stores/auth'
 import { useChatStore } from '@/stores/chat'
@@ -361,6 +362,7 @@ export function useSessionOrchestrator() {
 
       if (success) {
         auth.setSessionRole(ws.authResult?.userRole ?? null)
+        void useAnalyticsStore().reconnect()
         clearSessionRecoveryTimer()
         _stopReconnect(false)
       } else if (_isWsPostAuthState()) {
@@ -509,6 +511,7 @@ export function useSessionOrchestrator() {
 
     await useCallStore().resetRuntimeState()
     useTasksStore().resetRuntimeState()
+    useAnalyticsStore().resetRuntimeState()
     useOfflineQueue().clear()
 
     await auth.logout()

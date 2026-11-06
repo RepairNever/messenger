@@ -495,100 +495,15 @@ func (s *Service) CreateOrOpenDirectMessage(ctx context.Context, requesterID, ta
 		return CreateDMResult{}, fmt.Errorf("chat.CreateOrOpenDirectMessage lookup target: %w", err)
 	}
 
+	lookupRequester := s.lookupActiveDMUserIncludingBots
 	if requesterID == targetUserID {
-		existing, restoredRows, foundExisting, err := s.findAndRestoreExistingDirectMessage(ctx, requesterID, targetUserID, ConversationEncryptionNone)
-		if err != nil {
-			return CreateDMResult{}, fmt.Errorf("chat.CreateOrOpenDirectMessage restore existing self dm: %w", err)
-		}
-		if foundExisting {
-			existing.UserID = requesterID
-			existing.DisplayName = target.DisplayName
-			existing.Email = target.Email
-			existing.AvatarURL = target.AvatarURL
-			existing.CustomStatus = target.CustomStatus
-
-			result := CreateDMResult{DM: existing}
-			if restoredRows > 0 {
-				self, err := s.lookupActiveDMUser(ctx, requesterID)
-				if err != nil {
-					return CreateDMResult{}, fmt.Errorf("chat.CreateOrOpenDirectMessage lookup self requester: %w", err)
-				}
-				result.DirectDeliveries = s.buildDMConversationUpsertedDeliveries(existing.ConversationID, self, self, existing.EncryptionMode)
-			}
-			return result, nil
-		}
-
-		self, err := s.lookupActiveDMUser(ctx, requesterID)
-		if err != nil {
-			return CreateDMResult{}, fmt.Errorf("chat.CreateOrOpenDirectMessage lookup self requester: %w", err)
-		}
-
-		conversationID, err := s.createDMTx(ctx, requesterID, []uuid.UUID{requesterID}, ConversationEncryptionNone, uuid.Nil)
-		if err != nil {
-			return CreateDMResult{}, err
-		}
-
-		dm := DirectMessage{
-			ConversationID: conversationID,
-			UserID:         self.UserID,
-			DisplayName:    self.DisplayName,
-			Email:          self.Email,
-			AvatarURL:      self.AvatarURL,
-			CustomStatus:   self.CustomStatus,
-			Kind:           "dm",
-			Visibility:     "dm",
-			EncryptionMode: ConversationEncryptionNone,
-		}
-		deliveries := s.buildDMConversationUpsertedDeliveries(conversationID, self, self, ConversationEncryptionNone)
-		return CreateDMResult{DM: dm, DirectDeliveries: deliveries}, nil
+		lookupRequester = s.lookupActiveDMUser
 	}
-
-	existing, restoredRows, foundExisting, err := s.findAndRestoreExistingDirectMessage(ctx, requesterID, targetUserID, ConversationEncryptionNone)
-	if err != nil {
-		return CreateDMResult{}, fmt.Errorf("chat.CreateOrOpenDirectMessage restore existing: %w", err)
-	}
-	if foundExisting {
-		existing.UserID = target.UserID
-		existing.DisplayName = target.DisplayName
-		existing.Email = target.Email
-		existing.AvatarURL = target.AvatarURL
-		existing.CustomStatus = target.CustomStatus
-
-		result := CreateDMResult{DM: existing}
-		if restoredRows > 0 {
-			requester, err := s.lookupActiveDMUser(ctx, requesterID)
-			if err != nil {
-				return CreateDMResult{}, fmt.Errorf("chat.CreateOrOpenDirectMessage lookup requester: %w", err)
-			}
-			result.DirectDeliveries = s.buildDMConversationUpsertedDeliveries(existing.ConversationID, requester, target, existing.EncryptionMode)
-		}
-		return result, nil
-	}
-
-	// Look up requester profile so we can build the recipient's sidebar entry.
-	requester, err := s.lookupActiveDMUser(ctx, requesterID)
+	requester, err := lookupRequester(ctx, requesterID)
 	if err != nil {
 		return CreateDMResult{}, fmt.Errorf("chat.CreateOrOpenDirectMessage lookup requester: %w", err)
 	}
-
-	conversationID, err := s.createDMTx(ctx, requesterID, []uuid.UUID{requesterID, targetUserID}, ConversationEncryptionNone, uuid.Nil)
-	if err != nil {
-		return CreateDMResult{}, err
-	}
-
-	dm := DirectMessage{
-		ConversationID: conversationID,
-		UserID:         target.UserID,
-		DisplayName:    target.DisplayName,
-		Email:          target.Email,
-		AvatarURL:      target.AvatarURL,
-		CustomStatus:   target.CustomStatus,
-		Kind:           "dm",
-		Visibility:     "dm",
-		EncryptionMode: ConversationEncryptionNone,
-	}
-	deliveries := s.buildDMConversationUpsertedDeliveries(conversationID, requester, target, ConversationEncryptionNone)
-	return CreateDMResult{DM: dm, DirectDeliveries: deliveries}, nil
+	return s.openDM(ctx, requester, target, ConversationEncryptionNone, uuid.Nil)
 }
 
 // CreateOrOpenEncryptedDirectMessage creates or opens the encrypted sibling of
@@ -646,61 +561,46 @@ func (s *Service) CreateOrOpenEncryptedDirectMessage(ctx context.Context, reques
 		return CreateDMResult{}, fmt.Errorf("chat.CreateOrOpenEncryptedDirectMessage lookup requester: %w", err)
 	}
 
-	existing, restoredRows, foundExisting, err := s.findAndRestoreExistingDirectMessage(ctx, requesterID, targetUserID, ConversationEncryptionDMPairwiseSignal)
-	if err != nil {
-		return CreateDMResult{}, fmt.Errorf("chat.CreateOrOpenEncryptedDirectMessage restore existing: %w", err)
-	}
-	if foundExisting {
-		existing.UserID = target.UserID
-		existing.DisplayName = target.DisplayName
-		existing.Email = target.Email
-		existing.AvatarURL = target.AvatarURL
-		existing.CustomStatus = target.CustomStatus
+	return s.openDM(ctx, requester, target, ConversationEncryptionDMPairwiseSignal, sourceConversationID)
+}
 
-		result := CreateDMResult{DM: existing}
-		if restoredRows > 0 {
-			result.DirectDeliveries = s.buildDMConversationUpsertedDeliveries(existing.ConversationID, requester, target, existing.EncryptionMode)
-		}
-		return result, nil
-	}
-
-	participants := []uuid.UUID{requesterID, targetUserID}
-	if requesterID == targetUserID {
-		participants = []uuid.UUID{requesterID}
-	}
-	conversationID, err := s.createDMTx(ctx, requesterID, participants, ConversationEncryptionDMPairwiseSignal, sourceConversationID)
+// Serialize the first open from either participant, including simultaneous bot deliveries.
+func (s *Service) openDM(ctx context.Context, requester, target DMCandidate, mode string, source uuid.UUID) (CreateDMResult, error) {
+	tx, err := s.pool.Begin(ctx)
 	if err != nil {
 		return CreateDMResult{}, err
 	}
-
-	dm := DirectMessage{
-		ConversationID: conversationID,
-		UserID:         target.UserID,
-		DisplayName:    target.DisplayName,
-		Email:          target.Email,
-		AvatarURL:      target.AvatarURL,
-		CustomStatus:   target.CustomStatus,
-		Kind:           "dm",
-		Visibility:     "dm",
-		EncryptionMode: ConversationEncryptionDMPairwiseSignal,
+	defer tx.Rollback(ctx) //nolint:errcheck
+	if _, err := tx.Exec(ctx, `SELECT pg_advisory_xact_lock(hashtextextended(LEAST($1::text,$2::text) || ':' || GREATEST($1::text,$2::text), 0))`, requester.UserID.String(), target.UserID.String()); err != nil {
+		return CreateDMResult{}, err
 	}
-	deliveries := s.buildDMConversationUpsertedDeliveries(conversationID, requester, target, ConversationEncryptionDMPairwiseSignal)
-	return CreateDMResult{DM: dm, DirectDeliveries: deliveries}, nil
+	dm, restored, found, err := findAndRestoreDMTx(ctx, tx, requester.UserID, target.UserID, mode)
+	if err != nil {
+		return CreateDMResult{}, err
+	}
+	if !found {
+		id, err := insertDMTx(ctx, tx, requester.UserID, []uuid.UUID{requester.UserID, target.UserID}, mode, source)
+		if err != nil {
+			return CreateDMResult{}, err
+		}
+		dm = DirectMessage{ConversationID: id, Kind: "dm", Visibility: "dm", EncryptionMode: mode}
+	}
+	if err := tx.Commit(ctx); err != nil {
+		return CreateDMResult{}, err
+	}
+	dm.UserID = target.UserID
+	dm.DisplayName = target.DisplayName
+	dm.Email = target.Email
+	dm.AvatarURL = target.AvatarURL
+	dm.CustomStatus = target.CustomStatus
+	result := CreateDMResult{DM: dm}
+	if !found || restored > 0 {
+		result.DirectDeliveries = s.buildDMConversationUpsertedDeliveries(dm.ConversationID, requester, target, mode)
+	}
+	return result, nil
 }
 
-// createDMTx persists a new DM channel with the given participants inside a
-// dedicated transaction and returns the new conversation ID. participantIDs may
-// contain one entry (self-DM) or two (peer DM). The creator is always
-// requesterID; duplicates are de-duplicated so the caller can safely pass the
-// self-DM pair [requesterID, requesterID] without violating the primary key on
-// channel_members.
-func (s *Service) createDMTx(ctx context.Context, creatorID uuid.UUID, participantIDs []uuid.UUID, encryptionMode string, startedFromChannelID uuid.UUID) (uuid.UUID, error) {
-	tx, err := s.pool.Begin(ctx)
-	if err != nil {
-		return uuid.Nil, fmt.Errorf("chat.createDMTx begin tx: %w", err)
-	}
-	defer tx.Rollback(ctx) //nolint:errcheck
-
+func insertDMTx(ctx context.Context, tx pgx.Tx, creatorID uuid.UUID, participantIDs []uuid.UUID, encryptionMode string, startedFromChannelID uuid.UUID) (uuid.UUID, error) {
 	var conversationID uuid.UUID
 	var startedFrom any
 	if startedFromChannelID != uuid.Nil {
@@ -731,9 +631,6 @@ func (s *Service) createDMTx(ctx context.Context, creatorID uuid.UUID, participa
 		}
 	}
 
-	if err := tx.Commit(ctx); err != nil {
-		return uuid.Nil, fmt.Errorf("chat.createDMTx commit: %w", err)
-	}
 	return conversationID, nil
 }
 
@@ -859,17 +756,12 @@ func (s *Service) dmCandidateFromLookupRow(id uuid.UUID, displayName, email, ava
 	}
 }
 
-func (s *Service) findAndRestoreExistingDirectMessage(
-	ctx context.Context,
+func findAndRestoreDMTx(
+	ctx context.Context, tx pgx.Tx,
 	requesterID, targetUserID uuid.UUID,
 	encryptionMode string,
 ) (DirectMessage, int64, bool, error) {
-	tx, err := s.pool.Begin(ctx)
-	if err != nil {
-		return DirectMessage{}, 0, false, err
-	}
-	defer tx.Rollback(ctx) //nolint:errcheck
-
+	var err error
 	var dm DirectMessage
 	if requesterID == targetUserID {
 		err = tx.QueryRow(ctx, `
@@ -933,9 +825,6 @@ func (s *Service) findAndRestoreExistingDirectMessage(
 		return DirectMessage{}, 0, false, err
 	}
 
-	if err := tx.Commit(ctx); err != nil {
-		return DirectMessage{}, 0, false, err
-	}
 	return dm, updateResult.RowsAffected(), true, nil
 }
 

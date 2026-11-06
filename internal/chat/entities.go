@@ -143,7 +143,8 @@ func (s *Service) insertMessageEntitiesTx(ctx context.Context, tx pgx.Tx, messag
 	return nil
 }
 
-func normalizeTaskHref(publicID string) string {
+// TaskHref returns the canonical in-app link for a task public ID.
+func TaskHref(publicID string) string {
 	return "/tasks/" + strings.ToLower(strings.TrimSpace(publicID))
 }
 
@@ -293,7 +294,7 @@ func (s *Service) validateAndNormalizeMessageEntities(
 			if err != nil {
 				return nil, fmt.Errorf("chat.validateAndNormalizeMessageEntities task check: %w", err)
 			}
-			expectedHref := normalizeTaskHref(publicID)
+			expectedHref := TaskHref(publicID)
 			if err := validateEntityHref(entity.Href, expectedHref); err != nil {
 				return nil, ErrInvalidMessageEntity
 			}

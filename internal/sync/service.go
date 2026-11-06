@@ -172,6 +172,10 @@ func (s *Service) SyncSince(ctx context.Context, principal auth.Principal, req *
 }
 
 func (s *Service) maybePruneExpiredEvents(ctx context.Context) error {
+	retention, err := s.cfg.WorkspaceEventRetention()
+	if err != nil {
+		return err
+	}
 	s.pruneMu.Lock()
 	if !s.lastPrune.IsZero() && time.Since(s.lastPrune) < pruneInterval {
 		s.pruneMu.Unlock()
@@ -180,7 +184,7 @@ func (s *Service) maybePruneExpiredEvents(ctx context.Context) error {
 	s.lastPrune = time.Now()
 	s.pruneMu.Unlock()
 
-	cutoff := time.Now().UTC().Add(-time.Duration(s.cfg.SyncRetentionWindow) * time.Hour)
+	cutoff := time.Now().UTC().Add(-retention)
 	if _, err := s.q.PruneWorkspaceEventsBefore(ctx, cutoff); err != nil {
 		s.pruneMu.Lock()
 		s.lastPrune = time.Time{}

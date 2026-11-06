@@ -1,5 +1,6 @@
 import { createRouter, createWebHistory } from 'vue-router'
 import { useAuthStore } from '@/stores/auth'
+import { useFeaturesStore } from '@/stores/features'
 import { useSessionOrchestrator } from '@/composables/useSessionOrchestrator'
 import { hasBackendBaseUrl, requiresConfiguredBackendUrl } from '@/services/runtime/backendEndpoint'
 import { isUuidTaskRouteValue, taskSlugFromPublicId } from '@/services/taskRoute'
@@ -89,9 +90,11 @@ const router = createRouter({
     },
     {
       path: '/admin',
-      name: 'admin',
-      component: () => import('@/views/AdminView.vue'),
+      component: () => import('@/views/MainView.vue'),
       meta: { requiresAuth: true, requiresAdmin: true },
+      children: [
+        { path: '', name: 'admin', component: () => import('@/views/AdminView.vue') },
+      ],
     },
   ],
 })
@@ -128,6 +131,13 @@ router.beforeEach(async (to) => {
     }
   }
 
+  const features = useFeaturesStore()
+  if (to.name === 'dayoffs') {
+    await features.load(true)
+    if (features.dayoffsEnabled !== true) return { name: 'main', replace: true }
+  } else {
+    void features.load()
+  }
   return true
 })
 

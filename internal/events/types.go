@@ -30,6 +30,8 @@ type AppendParams struct {
 
 // eventTypeToProto maps DB text values to proto EventType.
 var eventTypeToProto = map[string]packetspb.EventType{
+	"analytics_input_created":    packetspb.EventType_EVENT_TYPE_ANALYTICS_INPUT_CREATED,
+	"analytics_session_updated":  packetspb.EventType_EVENT_TYPE_ANALYTICS_SESSION_UPDATED,
 	"conversation_upserted":      packetspb.EventType_EVENT_TYPE_CONVERSATION_UPSERTED,
 	"conversation_removed":       packetspb.EventType_EVENT_TYPE_CONVERSATION_REMOVED,
 	"membership_changed":         packetspb.EventType_EVENT_TYPE_MEMBERSHIP_CHANGED,
@@ -95,6 +97,15 @@ func ValidateEventTypePayload(dbText string, evt *packetspb.ServerEvent) error {
 	}
 	// Verify the oneof payload case matches.
 	switch expected {
+	case packetspb.EventType_EVENT_TYPE_ANALYTICS_INPUT_CREATED:
+		if evt.GetAnalyticsInputCreated() == nil {
+			return fmt.Errorf("event_type %q requires analytics_input_created payload", dbText)
+		}
+	case packetspb.EventType_EVENT_TYPE_ANALYTICS_SESSION_UPDATED:
+		if evt.GetAnalyticsSessionUpdated() == nil {
+			return fmt.Errorf("event_type %q requires analytics_session_updated payload", dbText)
+		}
+
 	case packetspb.EventType_EVENT_TYPE_SPREADSHEET_CHANGED:
 		if evt.GetSpreadsheetChanged() == nil {
 			return fmt.Errorf("event_type %q requires spreadsheet_changed payload", dbText)

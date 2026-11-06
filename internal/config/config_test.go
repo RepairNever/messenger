@@ -73,3 +73,33 @@ func TestIsDev(t *testing.T) {
 	require.NoError(t, err)
 	assert.True(t, cfg.IsDev())
 }
+
+func TestOpenSpecAnalyticsDefaultsAndEnv(t *testing.T) {
+	t.Chdir(t.TempDir())
+	t.Setenv("OPENSPEC_ANALYTICS_ENABLED", "false")
+	t.Setenv("OPENSPEC_ANALYTICS_BOT_USER_ID", "")
+	cfg, err := Load()
+	require.NoError(t, err)
+	assert.False(t, cfg.OpenSpecAnalyticsEnabled)
+	assert.Empty(t, cfg.OpenSpecAnalyticsBotUserID)
+	t.Setenv("OPENSPEC_ANALYTICS_ENABLED", "true")
+	t.Setenv("OPENSPEC_ANALYTICS_BOT_USER_ID", "11111111-1111-1111-1111-111111111111")
+	cfg, err = Load()
+	require.NoError(t, err)
+	assert.True(t, cfg.OpenSpecAnalyticsEnabled)
+	assert.Equal(t, "11111111-1111-1111-1111-111111111111", cfg.OpenSpecAnalyticsBotUserID)
+}
+
+func TestDayoffsDefaultsAndEnv(t *testing.T) {
+	t.Chdir(t.TempDir())
+	t.Setenv("DAYOFFS_ENABLED", "")
+	require.NoError(t, os.Unsetenv("DAYOFFS_ENABLED"))
+	cfg, err := Load()
+	require.NoError(t, err)
+	assert.False(t, cfg.DayoffsEnabled)
+
+	t.Setenv("DAYOFFS_ENABLED", "true")
+	cfg, err = Load()
+	require.NoError(t, err)
+	assert.True(t, cfg.DayoffsEnabled)
+}

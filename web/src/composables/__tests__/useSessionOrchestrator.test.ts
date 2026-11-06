@@ -10,6 +10,9 @@ function createDeferred<T>() {
   return { promise, resolve }
 }
 
+const analyticsMock = vi.hoisted(() => ({reconnect: vi.fn(async () => {}), resetRuntimeState: vi.fn()}))
+vi.mock('@/stores/analytics', () => ({useAnalyticsStore: () => analyticsMock}))
+
 const mockState = vi.hoisted(() => ({
   transportDropHandler: null as TransportDropHandler,
 }))
@@ -321,4 +324,18 @@ describe('useSessionOrchestrator', () => {
 
     expect(mockWsStore.connect).toHaveBeenCalledTimes(1)
   })
+})
+
+
+it('refreshes analytics capabilities and conversation after successful reconnect', async () => {
+ vi.useFakeTimers()
+ analyticsMock.reconnect.mockClear()
+ mockWsStore.connect.mockImplementation(() => {mockWsStore.state='LIVE_SYNCED';mockWsStore.authResult={userRole:'member'}})
+ const {resetSessionOrchestratorStateForTests,useSessionOrchestrator} = await import('@/composables/useSessionOrchestrator')
+ resetSessionOrchestratorStateForTests()
+ const connected=useSessionOrchestrator().connectAndAuthenticate('token',{fromReconnect:true})
+ await vi.advanceTimersByTimeAsync(100)
+ expect(await connected).toBe(true)
+ expect(analyticsMock.reconnect).toHaveBeenCalledOnce()
+ vi.useRealTimers()
 })

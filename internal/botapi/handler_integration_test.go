@@ -41,6 +41,8 @@ func hashToken(raw string) string {
 }
 
 type botTestEnv struct {
+	botSvc      *botapi.Service
+	cfg         *config.Config
 	ts          *httptest.Server
 	pool        *pgxpool.Pool
 	chat        *chat.Service
@@ -102,6 +104,7 @@ func newBotEnv(t *testing.T) *botTestEnv {
 	require.NoError(t, err)
 
 	return &botTestEnv{
+		botSvc: svc, cfg: cfg,
 		ts:          ts,
 		pool:        pool,
 		chat:        chatSvc,

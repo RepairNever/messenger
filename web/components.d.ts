@@ -7,6 +7,12 @@ export {}
 /* prettier-ignore */
 declare module 'vue' {
   export interface GlobalComponents {
+    AnalyticCopyButton: typeof import('./src/components/tasks/AnalyticCopyButton.vue')['default']
+    AnalyticQuestion: typeof import('./src/components/tasks/AnalyticQuestion.vue')['default']
+    AnalyticResetDialog: typeof import('./src/components/tasks/AnalyticResetDialog.vue')['default']
+    AnalyticsAnalysisRow: typeof import('./src/components/admin/AnalyticsAnalysisRow.vue')['default']
+    AnalyticSpinner: typeof import('./src/components/tasks/AnalyticSpinner.vue')['default']
+    AnalyticStatus: typeof import('./src/components/tasks/AnalyticStatus.vue')['default']
     AppSidebar: typeof import('./src/components/AppSidebar.vue')['default']
     AttachmentMarkdownContent: typeof import('./src/components/AttachmentMarkdownContent.vue')['default']
     BusyCallConfirmDialog: typeof import('./src/components/BusyCallConfirmDialog.vue')['default']
@@ -32,6 +38,7 @@ declare module 'vue' {
     FieldsPanel: typeof import('./src/components/admin/FieldsPanel.vue')['default']
     ForwardMessageDialog: typeof import('./src/components/ForwardMessageDialog.vue')['default']
     IosInstallGuide: typeof import('./src/components/IosInstallGuide.vue')['default']
+    MaintenanceTab: typeof import('./src/components/admin/MaintenanceTab.vue')['default']
     MembersPanel: typeof import('./src/components/MembersPanel.vue')['default']
     MessageBubble: typeof import('./src/components/MessageBubble.vue')['default']
     MessageInput: typeof import('./src/components/MessageInput.vue')['default']
@@ -39,6 +46,7 @@ declare module 'vue' {
     MessageTagPicker: typeof import('./src/components/MessageTagPicker.vue')['default']
     MultiSelect: typeof import('./src/components/tasks/MultiSelect.vue')['default']
     NotificationLevelSelector: typeof import('./src/components/NotificationLevelSelector.vue')['default']
+    OpenSpecAnalyticsTab: typeof import('./src/components/admin/OpenSpecAnalyticsTab.vue')['default']
     PinnedDialogsHost: typeof import('./src/components/PinnedDialogsHost.vue')['default']
     PwaUpdateBanner: typeof import('./src/components/PwaUpdateBanner.vue')['default']
     ResizableSidebar: typeof import('./src/components/ResizableSidebar.vue')['default']
@@ -52,6 +60,7 @@ declare module 'vue' {
     SpreadsheetDocumentCard: typeof import('./src/components/documents/SpreadsheetDocumentCard.vue')['default']
     SpreadsheetEditor: typeof import('./src/components/documents/SpreadsheetEditor.vue')['default']
     StatusesTab: typeof import('./src/components/admin/StatusesTab.vue')['default']
+    TaskAnalytic: typeof import('./src/components/tasks/TaskAnalytic.vue')['default']
     TaskAttachments: typeof import('./src/components/tasks/TaskAttachments.vue')['default']
     TaskCard: typeof import('./src/components/tasks/TaskCard.vue')['default']
     TaskChangeHistory: typeof import('./src/components/tasks/TaskChangeHistory.vue')['default']

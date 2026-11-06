@@ -14,6 +14,7 @@ import (
 	"github.com/jackc/pgx/v5/stdlib"
 	"go.uber.org/zap"
 
+	"msgnr/internal/analytics"
 	"msgnr/internal/chat"
 	"msgnr/internal/config"
 	"msgnr/internal/documents"
@@ -28,6 +29,7 @@ import (
 // long-poll parking, and delegation to the existing chat/tasks/documents/
 // search/integrations services.
 type Service struct {
+	analytics    *analytics.Service
 	q            *queries.Queries
 	eventStore   *events.Store
 	bus          *events.Bus
@@ -167,3 +169,6 @@ func (s *Service) IntegrationTask(ctx context.Context, publicID string) (any, er
 func (s *Service) SearchMessages(ctx context.Context, botUserID uuid.UUID, query string, limit int) ([]search.MessageResult, error) {
 	return s.searchSvc.SearchMessages(ctx, botUserID, query, nil, limit)
 }
+
+// SetAnalyticsService wires the separately authenticated analytics adapter at startup.
+func (s *Service) SetAnalyticsService(service *analytics.Service) { s.analytics = service }

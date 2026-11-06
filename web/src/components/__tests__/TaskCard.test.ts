@@ -15,6 +15,8 @@ const platformMocks = vi.hoisted(() => ({
   exportTaskToPdfBlob: vi.fn(),
 }))
 const clipboardWriteText = vi.fn()
+const analyticsMock = reactive({ enabled: false, refreshFeatures: vi.fn(async () => {}) })
+vi.mock('@/stores/analytics', () => ({ useAnalyticsStore: () => analyticsMock }))
 
 const selectedTask: Task = {
   id: 'task-1',
@@ -186,6 +188,7 @@ function mountTaskCard() {
         UserAvatar: true,
         TaskAttachments: true,
         TaskComments: true,
+        TaskAnalytic: true,
         TaskDescriptionEditor: {
           props: ['modelValue'],
           emits: ['update:modelValue', 'blur'],
@@ -198,6 +201,7 @@ function mountTaskCard() {
 
 describe('TaskCard', () => {
   beforeEach(() => {
+    analyticsMock.enabled = false
     storage.clear()
     vi.clearAllMocks()
     Object.defineProperty(navigator, 'clipboard', {
@@ -222,6 +226,17 @@ describe('TaskCard', () => {
     }
   })
 
+  it('mounts Analytic only after enabled capabilities are known', async () => {
+    const wrapper = mountTaskCard()
+    expect(wrapper.find('task-analytic-stub').exists()).toBe(false)
+    analyticsMock.enabled = true
+    await flushPromises()
+    expect(wrapper.get('task-analytic-stub').attributes('taskid')).toBe('task-1')
+    analyticsMock.enabled = false
+    await flushPromises()
+    expect(wrapper.find('task-analytic-stub').exists()).toBe(false)
+  })
+
   it('shows rendered/markdown tabs in always-on description editor', async () => {
     const wrapper = mount(TaskCard, {
       props: { templateFilter: null },
@@ -231,6 +246,7 @@ describe('TaskCard', () => {
           UserAvatar: true,
           TaskAttachments: true,
           TaskComments: true,
+        TaskAnalytic: true,
           TaskDescriptionEditor: {
             template: '<div>Rendered Markdown</div>',
           },
@@ -261,6 +277,7 @@ describe('TaskCard', () => {
           UserAvatar: true,
           TaskAttachments: true,
           TaskComments: true,
+        TaskAnalytic: true,
           TaskDescriptionEditor: {
             props: ['modelValue'],
             emits: ['update:modelValue'],
@@ -289,6 +306,7 @@ describe('TaskCard', () => {
           UserAvatar: true,
           TaskAttachments: true,
           TaskComments: true,
+        TaskAnalytic: true,
           TaskDescriptionEditor: {
             props: ['modelValue'],
             emits: ['update:modelValue'],
@@ -316,6 +334,7 @@ describe('TaskCard', () => {
           UserAvatar: true,
           TaskAttachments: true,
           TaskComments: true,
+        TaskAnalytic: true,
           TaskDescriptionEditor: {
             props: ['modelValue'],
             emits: ['update:modelValue', 'blur'],
@@ -341,6 +360,7 @@ describe('TaskCard', () => {
           UserAvatar: true,
           TaskAttachments: true,
           TaskComments: true,
+        TaskAnalytic: true,
           TaskDescriptionEditor: {
             props: ['modelValue'],
             emits: ['update:modelValue'],
@@ -372,6 +392,7 @@ describe('TaskCard', () => {
           UserAvatar: true,
           TaskAttachments: true,
           TaskComments: true,
+        TaskAnalytic: true,
           TaskDescriptionEditor: {
             props: ['modelValue'],
             emits: ['update:modelValue'],
@@ -397,6 +418,7 @@ describe('TaskCard', () => {
           UserAvatar: true,
           TaskAttachments: true,
           TaskComments: true,
+        TaskAnalytic: true,
           TaskDescriptionEditor: {
             props: ['modelValue'],
             emits: ['update:modelValue'],
@@ -580,6 +602,7 @@ describe('TaskCard', () => {
           TaskFieldInput: true,
           TaskAttachments: true,
           TaskComments: true,
+        TaskAnalytic: true,
           TaskDescriptionEditor: true,
           UserAvatar: {
             props: ['userId', 'displayName', 'avatarUrl', 'size'],
@@ -637,6 +660,7 @@ describe('TaskCard', () => {
           TaskFieldInput: true,
           TaskAttachments: true,
           TaskComments: true,
+        TaskAnalytic: true,
           TaskDescriptionEditor: true,
           UserAvatar: {
             props: ['userId', 'displayName', 'avatarUrl', 'size'],
@@ -687,6 +711,7 @@ describe('TaskCard', () => {
           TaskFieldInput: true,
           TaskAttachments: true,
           TaskComments: true,
+        TaskAnalytic: true,
           TaskDescriptionEditor: true,
           UserAvatar: {
             props: ['userId', 'displayName'],
@@ -741,6 +766,7 @@ describe('TaskCard', () => {
           TaskFieldInput: true,
           TaskAttachments: true,
           TaskComments: true,
+        TaskAnalytic: true,
           TaskDescriptionEditor: true,
           UserAvatar: true,
         },
@@ -759,6 +785,7 @@ describe('TaskCard', () => {
           TaskFieldInput: true,
           TaskAttachments: true,
           TaskComments: true,
+        TaskAnalytic: true,
           TaskDescriptionEditor: true,
           UserAvatar: {
             props: ['userId', 'displayName', 'avatarUrl', 'size'],
@@ -788,6 +815,7 @@ describe('TaskCard', () => {
           UserAvatar: true,
           TaskAttachments: true,
           TaskComments: true,
+        TaskAnalytic: true,
           TaskDescriptionEditor: true,
         },
       },
@@ -807,6 +835,7 @@ describe('TaskCard', () => {
           UserAvatar: true,
           TaskAttachments: true,
           TaskComments: true,
+        TaskAnalytic: true,
           TaskDescriptionEditor: {
             props: ['modelValue'],
             emits: ['update:modelValue'],

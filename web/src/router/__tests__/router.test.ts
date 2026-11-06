@@ -1,6 +1,7 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { createPinia, setActivePinia } from 'pinia'
 import { useAuthStore } from '@/stores/auth'
+import { apiGetFeatures } from '@/services/http/analyticsApi'
 import * as tokenStorage from '@/services/storage/tokenStorage'
 
 const orchestratorMocks = vi.hoisted(() => ({
@@ -13,6 +14,11 @@ vi.mock('@/composables/useSessionOrchestrator', () => ({
   }),
 }))
 
+vi.mock('@/services/http/analyticsApi', async original => ({
+  ...await original<typeof import('@/services/http/analyticsApi')>(),
+  apiGetFeatures: vi.fn(),
+}))
+
 describe('router auth guard', () => {
   beforeEach(async () => {
     setActivePinia(createPinia())
@@ -20,6 +26,7 @@ describe('router auth guard', () => {
     tokenStorage.clearRefreshToken()
     tokenStorage.clearAccessToken()
     orchestratorMocks.tryRestoreSession.mockReset()
+    vi.mocked(apiGetFeatures).mockReset().mockResolvedValue({ openspec_analytics: false, analytics_api_version: 1 })
 
     const { default: router } = await import('@/router')
     await router.push('/login')
@@ -62,6 +69,17 @@ describe('router auth guard', () => {
     const { default: router } = await import('@/router')
     await router.push('/dayoffs')
     expect(router.currentRoute.value.name).toBe('login')
+    expect(apiGetFeatures).not.toHaveBeenCalled()
+  })
+
+  it('redirects authenticated members from /admin to chat', async () => {
+    const auth = useAuthStore()
+    auth.authState = 'AUTHENTICATED'
+    auth.sessionRole = 'member'
+
+    const { default: router } = await import('@/router')
+    await router.push('/admin')
+    expect(router.currentRoute.value.name).toBe('main')
   })
 
   it('allows authenticated user to open task and document routes', async () => {
@@ -93,9 +111,6 @@ describe('router auth guard', () => {
     await router.push('/documents/document-1')
     expect(router.currentRoute.value.name).toBe('documents-card')
     expect(router.currentRoute.value.params.documentId).toBe('document-1')
-
-    await router.push('/dayoffs')
-    expect(router.currentRoute.value.name).toBe('dayoffs')
   })
 
   it('keeps main route when restore fails but auth store stays authenticated (server unavailable)', async () => {

@@ -84,7 +84,7 @@
           Documents
         </span>
       </div>
-      <div class="group relative">
+      <div v-if="features.dayoffsEnabled" class="group relative">
         <button
           type="button"
           class="flex h-10 w-10 items-center justify-center rounded-lg transition-colors"
@@ -106,7 +106,7 @@
       </div>
     </aside>
     <ResizableSidebar
-      v-if="appMode === 'chat' && !sidebarCollapsed"
+      v-if="(appMode === 'chat' || appMode === 'admin') && !sidebarCollapsed"
       storage-key="msgnr:sidebar-width:chat:v1"
       :default-width="240"
       :min-width="220"
@@ -114,7 +114,7 @@
     >
       <AppSidebar @profile="openSettings" @settings="openAudioSettings" @search="openGlobalMessageSearch" />
     </ResizableSidebar>
-    <main class="flex-1 min-w-0 min-h-0">
+    <main class="flex-1 min-w-0 min-h-0" :class="{ 'flex flex-col': appMode === 'admin' }">
       <ConnectionBanner
         :is-reconnecting="isReconnecting"
         :reconnect-attempt="reconnectAttempt"
@@ -122,7 +122,8 @@
         :is-auth-degraded="showSessionRecoveryBanner"
         @reconnect-now="reconnectNow"
       />
-      <template v-if="appMode === 'chat'">
+      <RouterView v-if="appMode === 'admin'" />
+      <template v-else-if="appMode === 'chat'">
         <UnreadFeedPane
           v-if="chatStore.chatViewMode === 'unread'"
           @open-item="openUnreadFeedItem"
@@ -661,6 +662,7 @@ import { PresenceStatus } from '@/shared/proto/packets_pb'
 import { useWsStore } from '@/stores/ws'
 import { useChatStore, type IncomingMessageNotification, type SavedMessageItem, type UnreadFeedItem } from '@/stores/chat'
 import { useAuthStore } from '@/stores/auth'
+import { useFeaturesStore } from '@/stores/features'
 import { usePinnedDialogsStore } from '@/stores/pinnedDialogs'
 import { useSessionOrchestrator } from '@/composables/useSessionOrchestrator'
 import { useOfflineQueue } from '@/composables/useOfflineQueue'
@@ -826,33 +828,13 @@ function createDocumentsShellStub() {
   })
 }
 
-function createDayoffsShellStub() {
-  return defineComponent({
-    name: 'DayoffsShellStub',
-    props: {
-      sidebarCollapsed: {
-        type: Boolean,
-        default: false,
-      },
-    },
-    setup(props) {
-      return () => h('section', { 'data-testid': 'dayoffs-mode' }, [
-        !props.sidebarCollapsed ? h('aside', { 'data-testid': 'dayoffs-sidebar' }) : null,
-        'Dayoffs',
-      ])
-    },
-  })
-}
-
 const TaskTrackerShell = import.meta.env.MODE === 'test'
   ? createTaskTrackerShellStub()
   : defineAsyncComponent(() => import('@/components/tasks/TaskTrackerShell.vue'))
 const DocumentsShell = import.meta.env.MODE === 'test'
   ? createDocumentsShellStub()
   : defineAsyncComponent(() => import('@/components/documents/DocumentsShell.vue'))
-const DayoffsShell = import.meta.env.MODE === 'test'
-  ? createDayoffsShellStub()
-  : defineAsyncComponent(() => import('@/components/dayoffs/DayoffsShell.vue'))
+const DayoffsShell = defineAsyncComponent(() => import('@/components/dayoffs/DayoffsShell.vue'))
 import { useCallStore } from '@/stores/call'
 
 const route = useRoute()
@@ -924,6 +906,7 @@ const chatStore = useChatStore()
 const pinnedDialogsStore = usePinnedDialogsStore()
 const callStore = useCallStore()
 const authStore = useAuthStore()
+const features = useFeaturesStore()
 const { logout, isReconnecting, reconnectAttempt, reconnectNow } = useSessionOrchestrator()
 const { themes: colorThemes, currentTheme, currentThemeId, setTheme: setColorTheme } = useColorTheme()
 const statusEmojiPickerAccentColor = computed(() => currentTheme.value.tokens.accent)
@@ -972,15 +955,19 @@ const isDocumentsRoute = computed(() => (
   || route.name === 'documents-card'
 ))
 const isDayoffsRoute = computed(() => route.name === 'dayoffs')
+watch([isDayoffsRoute, () => features.dayoffsEnabled], ([onDayoffs, enabled]) => {
+  if (onDayoffs && enabled === false) void router.replace({ name: 'main' })
+}, { immediate: true })
 const taskTrackerBaseRouteName = computed<'tasks-list' | 'tasks-kanban'>(() => {
   if (route.name === 'tasks-list') return 'tasks-list'
   if (route.name === 'tasks-kanban') return 'tasks-kanban'
   return lastTaskTrackerNonCardRoute.value
 })
-const appMode = computed<'chat' | 'task-tracker' | 'documents' | 'dayoffs'>(() => {
+const appMode = computed<'chat' | 'task-tracker' | 'documents' | 'dayoffs' | 'admin'>(() => {
+  if (route.name === 'admin') return 'admin'
   if (isTaskTrackerRoute.value) return 'task-tracker'
   if (isDocumentsRoute.value) return 'documents'
-  if (isDayoffsRoute.value) return 'dayoffs'
+  if (isDayoffsRoute.value && features.dayoffsEnabled) return 'dayoffs'
   return 'chat'
 })
 const taskTrackerViewMode = computed<'list' | 'kanban' | 'card'>(() => {

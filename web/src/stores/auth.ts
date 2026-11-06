@@ -1,3 +1,4 @@
+import { decodeJwtPayload } from '@/services/http/accessToken'
 import { defineStore } from 'pinia'
 import { computed, ref } from 'vue'
 import {
@@ -38,6 +39,7 @@ import { clearAllChatDrafts } from '@/services/storage/chatDraftStorage'
 import { cacheUserProfile, loadCachedUserProfile, clearAllData as clearIndexedDb } from '@/services/db/cache'
 import { clearAllPersistedClientDataPreservingBackendUrl } from '@/services/storage/hardReset'
 import { useDayoffsStore } from '@/stores/dayoffs'
+import { useFeaturesStore } from '@/stores/features'
 import { isUserCustomStatusActive, userCustomStatusFromDto, userCustomStatusFromStored, type UserCustomStatus } from '@/types/userStatus'
 
 export type AuthState =
@@ -60,28 +62,6 @@ export interface AuthUser {
 
 const AUTH_USER_STORAGE_KEY = 'auth.user'
 const ACCESS_TOKEN_EXPIRY_BUFFER_SEC = 30
-
-/**
- * Decode the payload of a JWT without verifying its signature.
- * Safe to use on the client side — the server already validated the token.
- */
-function decodeJwtPayload(token: string): Record<string, unknown> {
-  try {
-    const parts = token.split('.')
-    if (parts.length !== 3) return {}
-    // Base64url → base64 → decode
-    const base64 = parts[1].replace(/-/g, '+').replace(/_/g, '/')
-    const json = decodeURIComponent(
-      atob(base64)
-        .split('')
-        .map((c) => '%' + c.charCodeAt(0).toString(16).padStart(2, '0'))
-        .join(''),
-    )
-    return JSON.parse(json) as Record<string, unknown>
-  } catch {
-    return {}
-  }
-}
 
 function isAccessTokenUsable(token: string | null | undefined): boolean {
   if (!token) return false
@@ -379,6 +359,7 @@ export const useAuthStore = defineStore('auth', () => {
   }
 
   function clearSession(): void {
+    useFeaturesStore().reset()
     // Dayoffs is a shared calendar and is never persisted locally. Clear it
     // synchronously at the auth boundary so switching accounts/workspaces
     // cannot briefly render the prior session's employee data.

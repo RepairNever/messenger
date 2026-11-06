@@ -10,7 +10,9 @@ import (
 	"github.com/google/uuid"
 	"go.uber.org/zap"
 
+	"msgnr/internal/analytics"
 	"msgnr/internal/auth"
+	"msgnr/internal/config"
 	"msgnr/internal/httputil"
 )
 
@@ -23,18 +25,25 @@ type Notifier interface {
 // Handler exposes admin REST endpoints under /api/admin/.
 // Every request must carry a valid JWT; role must be admin or owner.
 type Handler struct {
-	svc      *Service
-	authSvc  *auth.Service
-	notifier Notifier
-	log      *zap.Logger
+	cfg       *config.Config
+	analytics *analytics.Service
+	svc       *Service
+	authSvc   *auth.Service
+	notifier  Notifier
+	log       *zap.Logger
 }
 
-func NewHandler(svc *Service, authSvc *auth.Service, notifier Notifier, log *zap.Logger) *Handler {
-	return &Handler{svc: svc, authSvc: authSvc, notifier: notifier, log: log}
+func NewHandler(svc *Service, authSvc *auth.Service, notifier Notifier, log *zap.Logger, cfg *config.Config) *Handler {
+	return &Handler{cfg: cfg, svc: svc, authSvc: authSvc, notifier: notifier, log: log}
 }
+
+func (h *Handler) SetAnalyticsService(svc *analytics.Service) { h.analytics = svc }
 
 // RegisterRoutes mounts all admin routes on mux.
 func (h *Handler) RegisterRoutes(mux *http.ServeMux) {
+	mux.HandleFunc("/api/admin/openspec-analytics", h.adminOnly(h.analyticsOperations))
+	mux.HandleFunc("/api/admin/openspec-analytics/actions", h.adminOnly(h.analyticsOperations))
+	mux.HandleFunc("/api/admin/maintenance/cleanup", h.adminOnly(h.cleanup))
 	mux.HandleFunc("/api/admin/users", h.adminOnly(h.users))
 	mux.HandleFunc("/api/admin/users/", h.adminOnly(h.usersItem))
 	mux.HandleFunc("/api/admin/channels", h.adminOnly(h.channels))

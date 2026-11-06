@@ -65,6 +65,8 @@ type Config struct {
 	TaskDescriptionHistoryLimit  int `mapstructure:"TASK_DESCRIPTION_HISTORY_LIMIT"`
 	DocumentHistoryLimit         int `mapstructure:"DOCUMENT_HISTORY_LIMIT"`
 
+	DayoffsEnabled bool `mapstructure:"DAYOFFS_ENABLED"`
+
 	// Minio / Object Storage
 	MinioEndpoint       string `mapstructure:"MINIO_ENDPOINT"`
 	MinioAccessKey      string `mapstructure:"MINIO_ACCESS_KEY"`
@@ -85,12 +87,14 @@ type Config struct {
 	MetricsPort string `mapstructure:"METRICS_PORT"`
 
 	// Bot API (/api/bot/v1)
-	BotAPIEnabled            bool `mapstructure:"BOT_API_ENABLED"`
-	BotAPIMaxWaitSeconds     int  `mapstructure:"BOT_API_MAX_WAIT_SECONDS"`
-	BotAPIEventsMaxLimit     int  `mapstructure:"BOT_API_EVENTS_MAX_LIMIT"`
-	BotAPIRateLimitRPS       int  `mapstructure:"BOT_API_RATE_LIMIT_RPS"`
-	BotAPIRateLimitBurst     int  `mapstructure:"BOT_API_RATE_LIMIT_BURST"`
-	BotAPIMaxConcurrentPolls int  `mapstructure:"BOT_API_MAX_CONCURRENT_POLLS"`
+	OpenSpecAnalyticsEnabled   bool   `mapstructure:"OPENSPEC_ANALYTICS_ENABLED"`
+	OpenSpecAnalyticsBotUserID string `mapstructure:"OPENSPEC_ANALYTICS_BOT_USER_ID"`
+	BotAPIEnabled              bool   `mapstructure:"BOT_API_ENABLED"`
+	BotAPIMaxWaitSeconds       int    `mapstructure:"BOT_API_MAX_WAIT_SECONDS"`
+	BotAPIEventsMaxLimit       int    `mapstructure:"BOT_API_EVENTS_MAX_LIMIT"`
+	BotAPIRateLimitRPS         int    `mapstructure:"BOT_API_RATE_LIMIT_RPS"`
+	BotAPIRateLimitBurst       int    `mapstructure:"BOT_API_RATE_LIMIT_BURST"`
+	BotAPIMaxConcurrentPolls   int    `mapstructure:"BOT_API_MAX_CONCURRENT_POLLS"`
 
 	// CORS
 	CORSAllowedOrigins string `mapstructure:"CORS_ALLOWED_ORIGINS"` // comma-separated origins or "*"
@@ -150,6 +154,7 @@ func Load() (*Config, error) {
 	viper.SetDefault("TASK_GROUP_PORTION_MAX_LIMIT", 200)
 	viper.SetDefault("TASK_DESCRIPTION_HISTORY_LIMIT", 20)
 	viper.SetDefault("DOCUMENT_HISTORY_LIMIT", 25)
+	viper.SetDefault("DAYOFFS_ENABLED", false)
 
 	viper.SetDefault("MINIO_ENDPOINT", "localhost:9000")
 	viper.SetDefault("MINIO_ACCESS_KEY", "minioadmin")
@@ -168,6 +173,8 @@ func Load() (*Config, error) {
 	viper.SetDefault("METRICS_PORT", "9090")
 	viper.SetDefault("CORS_ALLOWED_ORIGINS", "*")
 
+	viper.SetDefault("OPENSPEC_ANALYTICS_ENABLED", false)
+	viper.SetDefault("OPENSPEC_ANALYTICS_BOT_USER_ID", "")
 	viper.SetDefault("BOT_API_ENABLED", true)
 	viper.SetDefault("BOT_API_MAX_WAIT_SECONDS", 30)
 	viper.SetDefault("BOT_API_EVENTS_MAX_LIMIT", 500)

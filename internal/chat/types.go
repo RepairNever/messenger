@@ -269,7 +269,7 @@ func (r TagSearchTaskResult) Label() string {
 }
 
 func (r TagSearchTaskResult) Href() string {
-	return normalizeTaskHref(r.PublicID)
+	return TaskHref(r.PublicID)
 }
 
 type TagSearchDocumentResult struct {

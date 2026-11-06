@@ -3,6 +3,8 @@ import { setActivePinia, createPinia } from 'pinia'
 import { create, type MessageInitShape } from '@bufbuild/protobuf'
 import { nextTick, watch } from 'vue'
 import { useChatStore, encryptedDMPayloadsFromEnvelopes, type Message } from '@/stores/chat'
+import { useAnalyticsStore } from '@/stores/analytics'
+import { AnalyticsSessionUpdatedEventSchema } from '@/shared/proto/packets_pb'
 import { useWsStore } from '@/stores/ws'
 import { useAuthStore } from '@/stores/auth'
 import {
@@ -6965,4 +6967,21 @@ describe('chatStore DM sidebar activity ordering', () => {
     expect(chat.directMessages[0].lastActivityAt).toBe('2026-01-02T00:00:00.750Z')
     expect(chat.directMessages[0].unread).toBe(0)
   })
+})
+
+
+describe('analytics event ordering', () => {
+ it('dispatches one invalidation through the ordered duplicate-safe event path', () => {
+   setActivePinia(createPinia())
+   const analytics = useAnalyticsStore()
+   const invalidate = vi.spyOn(analytics, 'applyInvalidation').mockResolvedValue()
+   const chat = useChatStore()
+   chat.bootstrapped = true
+   chat.lastAppliedEventSeq = 0n
+   const evt = create(ServerEventSchema, { eventSeq:1n,eventId:'analytics-1',eventType:27,payload:{case:'analyticsSessionUpdated',value:create(AnalyticsSessionUpdatedEventSchema,{sessionId:'s',taskId:'t',revision:9007199254740993n,lastEntrySeq:4n,removed:true})} })
+   chat.handleServerEvent(evt)
+   chat.handleServerEvent(evt)
+   expect(invalidate).toHaveBeenCalledExactlyOnceWith('s','9007199254740993','t',true)
+   expect(chat.lastAppliedEventSeq).toBe(1n)
+ })
 })

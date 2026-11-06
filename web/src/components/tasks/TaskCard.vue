@@ -436,6 +436,8 @@
         </div>
       </div>
 
+      <TaskAnalytic v-if="analyticsStore.enabled" :key="task.id" :task-id="task.id" :task-key="task.public_id" />
+
       <!-- Comments -->
       <div class="border-t border-chat-border pt-4">
         <TaskComments :task-id="task.id" />
@@ -678,6 +680,8 @@ import TaskDescriptionEditor from './TaskDescriptionEditor.vue'
 import TaskFieldInput from './TaskFieldInput.vue'
 import TaskAttachments from './TaskAttachments.vue'
 import TaskComments from './TaskComments.vue'
+import TaskAnalytic from './TaskAnalytic.vue'
+import { useAnalyticsStore } from '@/stores/analytics'
 import TaskChangeHistory from './TaskChangeHistory.vue'
 import UserAvatar from '../UserAvatar.vue'
 import {
@@ -695,6 +699,7 @@ type DescriptionHistoryDiffTab = 'rendered' | 'markdown'
 const tasksStore = useTasksStore()
 const chatStore = useChatStore()
 const authStore = useAuthStore()
+const analyticsStore = useAnalyticsStore()
 
 const titleEditing = ref(false)
 const titleSaving = ref(false)
@@ -732,6 +737,7 @@ let descriptionRetryDelayMs = 1000
 const DEBUG_TASK_CARD_DESC = import.meta.env.DEV
 
 const task = computed(() => tasksStore.selectedTask)
+watch(() => task.value?.id, id => { if (id) void analyticsStore.refreshFeatures() }, { immediate: true })
 
 const customFields = computed<TaskFieldDefinition[]>(() =>
   task.value ? tasksStore.activeFieldsFor(task.value.template_id) : [],

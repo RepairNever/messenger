@@ -21,6 +21,7 @@ import (
 // Handler exposes task-tracker admin REST endpoints.
 // All routes require admin or owner role.
 type Handler struct {
+	analyticsHandler         http.Handler
 	svc                      *Service
 	authSvc                  *auth.Service
 	statusChangeNotifier     TaskStatusChangeNotifier
@@ -66,6 +67,8 @@ func NewHandler(
 		groupPortionMaxLimit:     groupPortionMaxLimit,
 	}
 }
+
+func (h *Handler) SetAnalyticsHandler(handler http.Handler) { h.analyticsHandler = handler }
 
 func (h *Handler) SetStatusChangeNotifier(notifier TaskStatusChangeNotifier) {
 	h.statusChangeNotifier = notifier
@@ -832,6 +835,15 @@ func (h *Handler) tasksStatusRouter(w http.ResponseWriter, r *http.Request, _ au
 func (h *Handler) tasksItem(w http.ResponseWriter, r *http.Request, p auth.Principal) {
 	// Strip the /api/tasks/ prefix to get the remainder of the path.
 	rest := strings.TrimPrefix(r.URL.Path, "/api/tasks/")
+
+	if strings.HasSuffix(rest, "/analytics") {
+		if h.analyticsHandler == nil {
+			http.NotFound(w, r)
+			return
+		}
+		h.analyticsHandler.ServeHTTP(w, r)
+		return
+	}
 
 	// Route /api/tasks/:id/subtasks
 	if rawID, ok := strings.CutSuffix(rest, "/subtasks"); ok {

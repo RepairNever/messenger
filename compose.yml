@@ -60,6 +60,10 @@ services:
       ENV: development
       PORT: "8080"
       METRICS_PORT: "9090"
+      DAYOFFS_ENABLED: ${DAYOFFS_ENABLED:-false}
+      BOT_API_ENABLED: ${BOT_API_ENABLED:-true}
+      OPENSPEC_ANALYTICS_ENABLED: ${OPENSPEC_ANALYTICS_ENABLED:-false}
+      OPENSPEC_ANALYTICS_BOT_USER_ID: ${OPENSPEC_ANALYTICS_BOT_USER_ID:-}
       CORS_ALLOWED_ORIGINS: "*"
       DATABASE_URL: postgres://msgnr:${POSTGRES_PASSWORD:-msgnr}@postgres:5432/msgnr?sslmode=disable
       JWT_SECRET: ${JWT_SECRET:-change-me-in-production}

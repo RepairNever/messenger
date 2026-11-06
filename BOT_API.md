@@ -518,6 +518,7 @@ Event payloads retain protobuf JSON camelCase names: a message event's `attachme
 | Event type | Delivered when |
 |---|---|
 | `task_comment_created` | always (task data is org-wide readable) |
+| `analytics_input_created`, `analytics_session_updated` | only the configured active analytics bot assigned to the session |
 | `message_created`, `message_deleted` | the conversation is in the bot's active memberships |
 | `conversation_upserted` | the conversation is in the bot's active memberships |
 | `conversation_removed` | always (defensive; not persisted today) |
@@ -569,3 +570,42 @@ Opening a thread under a task comment (by a human) lazily creates a hidden priva
 | `BOT_API_RATE_LIMIT_RPS` | `10` | per-bot token bucket rate |
 | `BOT_API_RATE_LIMIT_BURST` | `20` | token bucket burst |
 | `BOT_API_MAX_CONCURRENT_POLLS` | `2` | concurrent `wait_seconds>0` polls per bot |
+
+
+## OpenSpec Analytics
+
+The dedicated analytics service uses this API's static Bearer authentication and
+rate limits. It runs separately from Msgnr, with Kilo inside its own container.
+Enable `OPENSPEC_ANALYTICS_ENABLED` only after configuring the active bot's UUID in
+`OPENSPEC_ANALYTICS_BOT_USER_ID`; the feature defaults off. `BOT_API_ENABLED` must
+also remain enabled. Other bots cannot read or mutate analytics sessions.
+
+`GET /api/bot/v1/features` reports `openspec_analytics` and
+`analytics_api_version: 1`. The assigned bot discovers work with
+`GET /api/bot/v1/analytics/sessions?pending=true`, then claims each session via
+`POST /api/bot/v1/analytics/sessions/{id}/claim`. Use `X-Analytics-Lease` on
+`lease`, `updates`, `ack`, and `release` POST routes. Session, inputs and entries
+GET routes remain available for durable recovery. Analytics sequence and revision
+fields use **decimal strings**; the existing general event cursor stays unchanged.
+
+Leases last 60 seconds; renew every 20 seconds using the original `worker_id`.
+They protect transport ownership and do not represent workspace capacity. An input
+acknowledgement records delivery, while `input_resolved` records execution. Retry
+with the original claim/update/ack/client operation IDs and payloads. Duplicate
+receipts do not add transcript entries or events; conflicting payloads return 409.
+
+Soft feature disable rejects new execution while allowing authenticated reads,
+receipt replay, cancellation, and reconciliation. Renewal returns
+`can_execute: false`; the service must stop new model/Git effects and flush known
+outcomes. Revoked tokens, inactive bots, or disabled Bot API routes have no recovery
+bypass: the service preserves its outbox until authentication is restored.
+
+Analytics events are wakeups, not the work queue. After a retention gap, page
+pending sessions and their durable inputs, including accepted inputs whose
+execution remains unfinished. Human clients receive session invalidations but do
+not receive bot work notifications.
+
+See the [complete HTTP contract](openspec_analytics/docs/msgnr-api-contract.md)
+for request/response shapes, conditional questions, all update kinds, and errors;
+see the [rollout guide](docs/integrations/openspec-analytics.md) for provisioning,
+migration order, feature enablement, and deployment checks.
