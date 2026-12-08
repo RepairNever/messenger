@@ -609,3 +609,55 @@ See the [complete HTTP contract](openspec_analytics/docs/msgnr-api-contract.md)
 for request/response shapes, conditional questions, all update kinds, and errors;
 see the [rollout guide](docs/integrations/openspec-analytics.md) for provisioning,
 migration order, feature enablement, and deployment checks.
+
+### Task Coder
+
+The same configured worker and feature flag serve Coder. Register and report the
+analytics pool first. Every request under `/api/bot/v1/coder` carries
+`X-Coder-Pool` (the persistent pool UUID) and `X-Coder-Epoch` (the current decimal
+epoch). A stale pool receives HTTP 409. An unclaimed run is available to the current pool. The first worker preparing it
+binds its run and checkout to that persistent pool.
+
+| Method | Path under `/api/bot/v1/coder` | Behavior |
+|---|---|---|
+| POST | `/catalog` | Reports `{available, changes, error?}` for the current pool. |
+| GET | `/runs` | Lists the assigned runs, including pending Pause and Reset requests. |
+| GET | `/runs/{id}` | Returns the current run, turn and phase for a worker about to act. |
+| GET | `/runs/{id}/inputs?after_seq=N` | Returns up to 200 durable prompts, answers and controls in sequence order. |
+| POST | `/runs/{id}/updates` | Accepts `{operation_id, turn_id?, phase?, slot?, entries?, publication?, conflict_stopped_at?}`. Retry a lost response with the original UUID and payload. |
+| POST | `/runs/{id}/reset-complete` | Send `{}` after the run’s local work, processes and slot are cleaned. Retrying acknowledges the original run. |
+
+The run UUID identifies its first turn. A follow-up prompt’s input UUID identifies
+its turn. An answer continues the turn that asked the question. A timeline entry
+has a stable key within its run. Send the full redacted entry when its tool,
+output or status changes. `seq` and `first_seq` are server-assigned integers.
+
+Send the complete, verified repository set in a single publication, including
+the OpenSpec repository. The publication’s ID, task, source run, change, verification
+time and each repository’s project URL, role, branch, base SHA and commit SHA are
+retained on the task after Reset. A remote branch by itself is insufficient for
+this handoff. A fresh task-scoped read returns those records even when its active
+Coder run has been reset.
+
+A Git or GitLab failure stops Kilo and its children and puts the run in
+`blocked`. The error entry identifies the failed operation and repository.
+During publication it also lists known local commits, verified pushes and
+any push whose outcome is uncertain, with the branch and commit SHA. Only
+Reset Coder can end a blocked run. Once shutdown is
+confirmed, it includes the RFC 3339 time `conflict_stopped_at` with the current
+turn ID and phase `blocked`. Confirmation can accompany the warning or follow it
+under a separate operation ID. Msgnr marks outstanding native activities interrupted
+at that time.
+
+The interactive task snapshot includes `worker` for an active run. Its state is
+`fresh`, `stale`, `unreported`, or `retired`. The pool ID identifies the run's
+owner after assignment. `fresh_for_ms` is the remaining lifetime of the pool
+heartbeat. New prompts, answers and Pause for a retired pool receive HTTP 409
+with code `coder_pool_retired`. Reset and replays of accepted inputs remain
+available. During Reset of a run owned by a retired pool, eligible administrators
+receive `can_confirm_cleanup: true`. After verifying that the original worker has
+stopped and its local run data has been removed, the administrator posts
+`{run_id, pool_id, cleanup_confirmed: true}` to
+`/api/coder/tasks/{task}/confirm-cleanup` with their interactive credentials.
+The acknowledgement names the original run and can be retried after a replacement
+run starts.

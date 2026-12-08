@@ -5,6 +5,7 @@ package analytics
 import (
 	"context"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -15,9 +16,14 @@ import (
 	"msgnr/internal/chat"
 )
 
-type dmRecorder struct{ events []chat.DirectDelivery }
+type dmRecorder struct {
+	mu     sync.Mutex
+	events []chat.DirectDelivery
+}
 
 func (r *dmRecorder) SendChatDirectServerEvents(events []chat.DirectDelivery) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
 	r.events = append(r.events, events...)
 }
 
@@ -93,7 +99,7 @@ func TestIntegration_AnalyticsStarterDirectMessages(t *testing.T) {
 	job, err := e.svc.q.AnalyticsClaimDM(ctx, e.bot)
 	require.NoError(t, err)
 	require.Equal(t, "question", job.Kind)
-	require.Equal(t, e.actor, job.RecipientID)
+	require.Equal(t, []uuid.UUID{e.actor}, job.RecipientIds)
 	require.Equal(t, e.bot, job.BotID)
 	recorder := &dmRecorder{}
 	require.NoError(t, deliverDirectMessage(ctx, messages, recorder, job))
@@ -152,7 +158,7 @@ func TestIntegration_AnalyticsStarterDirectMessages(t *testing.T) {
 func TestIntegration_AnalyticsResetDropsPendingDM(t *testing.T) {
 	e := setupAnalytics(t)
 	ctx := context.Background()
-	session, lease, input := analyticsClaim(t, e)
+	session, lease, input := analyticsClaimForTask(t, e, e.task(t, nil), newDMStarter(t, e))
 	row, err := e.svc.q.AnalyticsSession(ctx, session)
 	require.NoError(t, err)
 	_, err = e.svc.AppendUpdate(ctx, session, e.bot, lease.LeaseToken, updateRequest(1, "phase", input, Phase{Phase: "exploring", Busy: true}))

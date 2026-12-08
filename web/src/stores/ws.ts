@@ -408,6 +408,7 @@ export const useWsStore = defineStore('ws', () => {
 
   function onProtocolError(cb: ProtocolErrorHandler) {
     protocolErrorHandlers.add(cb)
+    return () => { protocolErrorHandlers.delete(cb) }
   }
 
   function connect(url: string) {
@@ -903,17 +904,22 @@ export const useWsStore = defineStore('ws', () => {
     return requestId
   }
 
-  function sendTaskDescriptionCollabSubscribe(taskId: string): string {
+  function sendTaskDescriptionCollabSubscribe(taskId: string): string
+  function sendTaskDescriptionCollabSubscribe(taskId: string, proposal: { token: string; snapshot: Uint8Array }): string | null
+  function sendTaskDescriptionCollabSubscribe(taskId: string, proposal?: { token: string; snapshot: Uint8Array }): string | null {
     const requestId = generateId()
-    sendEnvelope(create(EnvelopeSchema, {
+    const envelope = create(EnvelopeSchema, {
       requestId,
       traceId: generateId(),
       protocolVersion: PROTOCOL_VERSION,
       payload: {
         case: 'taskDescriptionCollabSubscribeRequest',
-        value: { taskId },
+        value: { taskId, seedToken: proposal?.token ?? '', seedSnapshot: proposal?.snapshot },
       },
-    }))
+    })
+    const limit = serverHello.value?.case === 'serverHello' && serverHello.value.value.rateLimitPolicy?.maxEnvelopeBytes
+    if (proposal && limit && toBinary(EnvelopeSchema, envelope).byteLength > limit) return null
+    sendEnvelope(envelope)
     return requestId
   }
 

@@ -27,11 +27,17 @@ const (
 // automatically terminated/closed at test cleanup.
 func New(t *testing.T) (pool *pgxpool.Pool, connStr string) {
 	t.Helper()
+	return NewWithImage(t, "postgres:17-alpine")
+}
+
+// NewWithImage runs the same isolated fixture on a specific PostgreSQL release.
+func NewWithImage(t *testing.T, image string) (pool *pgxpool.Pool, connStr string) {
+	t.Helper()
 
 	ctx := context.Background()
 
 	ctr, err := postgres.Run(ctx,
-		"postgres:17-alpine",
+		image,
 		postgres.WithDatabase(dbName),
 		postgres.WithUsername(dbUser),
 		postgres.WithPassword(dbPass),

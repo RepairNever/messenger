@@ -91,6 +91,8 @@
         :key="contentEditorRenderKey"
         v-model="contentDraft"
         owner-kind="document"
+        show-attachment-picker
+        auto-link-urls
         :owner-id="documentItem.id"
         placeholder="Document content"
         collab-field="document_content"
@@ -98,6 +100,9 @@
         :collab-provider="documentContentProvider"
         :collab-user="collabUser"
         :allow-local-draft-seed="documentContentAllowLocalDraftSeed"
+        :waiting-for-initial-sync="contentCollab.waitingForInitialSync.value"
+        :has-synced-content="contentCollab.hasSyncedContent.value"
+        :collab-has-remote-peers="contentCollab.hasRemotePeers.value"
         :force-local-sync-token="contentForceLocalSyncToken"
         @blur="flushContentNow"
       />

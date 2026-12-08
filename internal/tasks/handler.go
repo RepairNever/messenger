@@ -1094,8 +1094,9 @@ func (h *Handler) taskDescriptionItem(w http.ResponseWriter, r *http.Request, p 
 	}
 
 	var req struct {
-		Description   *string `json:"description"`
-		ForceSnapshot bool    `json:"force_snapshot"`
+		Description     *string `json:"description"`
+		BaseDescription *string `json:"base_description"`
+		ForceSnapshot   bool    `json:"force_snapshot"`
 	}
 	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
 		writeJSON(w, http.StatusBadRequest, errBody("invalid request body"))
@@ -1109,9 +1110,10 @@ func (h *Handler) taskDescriptionItem(w http.ResponseWriter, r *http.Request, p 
 	)
 
 	resp, err := h.svc.UpdateTaskDescription(r.Context(), id, UpdateTaskDescriptionParams{
-		Description:   req.Description,
-		ActorID:       p.UserID,
-		ForceSnapshot: req.ForceSnapshot,
+		Description:     req.Description,
+		BaseDescription: req.BaseDescription,
+		ActorID:         p.UserID,
+		ForceSnapshot:   req.ForceSnapshot,
 	})
 	if err != nil {
 		h.serviceError(w, err)
@@ -2053,7 +2055,12 @@ func parseRFC3339Timestamp(raw string) (time.Time, error) {
 
 func (h *Handler) serviceError(w http.ResponseWriter, err error) {
 	var titleConflict *TaskTitleConflictError
+	var descriptionConflict *TaskDescriptionConflictError
 	switch {
+	case errors.As(err, &descriptionConflict):
+		writeJSON(w, http.StatusConflict, map[string]any{
+			"error": descriptionConflict.Error(), "latest_description": descriptionConflict.LatestDescription,
+		})
 	case errors.As(err, &titleConflict):
 		writeJSON(w, http.StatusConflict, map[string]any{
 			"error": titleConflict.Error(),
@@ -2116,8 +2123,10 @@ func methodNotAllowed(w http.ResponseWriter) {
 //
 // Query parameter contract:
 //
-//	search                              full-text ILIKE across public_id/title/description
+//	search                              text match on task details, custom field values, or direct comments
+//	search_display                      optional browser date/time formats and normalized numeric search text (JSON)
 //	status_id   (repeatable)            filter by status UUID(s)
+//	creator_id  (repeatable)            filter by task creator UUID(s)
 //	prefix      (repeatable)            filter by template_snapshot_prefix
 //	include_subtasks                    include subtasks when true; default false
 //	created_from                        inclusive created_at lower date bound (YYYY-MM-DD)
@@ -2174,12 +2183,20 @@ func parseTaskFilterParams(r *http.Request) (ListTasksParams, error) {
 	if err != nil {
 		return ListTasksParams{}, errors.New("invalid status_id: " + err.Error())
 	}
+	creatorIDs, err := parseUUIDs(q["creator_id"])
+	if err != nil {
+		return ListTasksParams{}, errors.New("invalid creator_id: " + err.Error())
+	}
 
 	fieldFilters, err := parseFieldFilters(q)
 	if err != nil {
 		return ListTasksParams{}, err
 	}
 	dictionaryFilters := parseDictionaryFilters(q)
+	display, err := parseTaskSearchDisplay(q.Get("search_display"))
+	if err != nil {
+		return ListTasksParams{}, err
+	}
 	createdFrom, createdTo, err := parseCreatedDateFilters(q.Get("created_from"), q.Get("created_to"))
 	if err != nil {
 		return ListTasksParams{}, err
@@ -2187,7 +2204,9 @@ func parseTaskFilterParams(r *http.Request) (ListTasksParams, error) {
 
 	return ListTasksParams{
 		Search:            strings.TrimSpace(q.Get("search")),
+		SearchDisplay:     display,
 		StatusIDs:         statusIDs,
+		CreatorIDs:        creatorIDs,
 		Prefixes:          q["prefix"],
 		IncludeSubtasks:   queryBool(q.Get("include_subtasks"), false),
 		CreatedFrom:       createdFrom,

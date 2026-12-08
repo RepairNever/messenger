@@ -1,5 +1,15 @@
 <template>
-  <form class="space-y-4" @submit.prevent="submit">
+  <div v-if="readOnly" class="space-y-1">
+    <div v-for="(item, index) in question.items" :key="index">
+      <p>{{ item.question }}</p>
+      <template v-if="answers[index]?.length">
+        <p class="text-xs text-app-muted">Unsent answer</p>
+        <p v-for="(answer, answerIndex) in answers[index]" :key="answerIndex" class="whitespace-pre-wrap break-words">{{ answer }}</p>
+      </template>
+    </div>
+    <p class="text-xs text-app-muted">{{ question.status }}</p>
+  </div>
+  <form v-else class="space-y-4" @submit.prevent="submit">
     <fieldset v-for="(item, index) in question.items" :key="index" :disabled="locked" class="space-y-2">
       <legend class="text-sm font-medium text-app-text">{{ item.question }}</legend>
       <label
@@ -53,7 +63,7 @@
 import { computed, ref, watch } from 'vue'
 import AnalyticSpinner from './AnalyticSpinner.vue'
 import type { Question } from '@/services/http/analyticsApi'
-const props = defineProps<{ question: Question; saving?: boolean; submitting?: boolean }>()
+const props = defineProps<{ question: Pick<Question, 'id' | 'revision' | 'status' | 'items'>; saving?: boolean; submitting?: boolean; readOnly?: boolean }>()
 const emit = defineEmits<{ answer: [value: { questionId: string; revision: string; answers: string[][] }] }>()
 const selected = ref<string[][]>([]),
   custom = ref<string[]>([])
@@ -65,7 +75,7 @@ watch(
   },
   { immediate: true },
 )
-const locked = computed(() => props.question.status !== 'pending' || props.saving === true)
+const locked = computed(() => props.readOnly || props.question.status !== 'pending' || props.saving === true)
 const answers = computed(() =>
   props.question.items.map((item, index) => [
     ...item.options

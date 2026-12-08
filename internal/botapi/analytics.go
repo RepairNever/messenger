@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"strconv"
 	"strings"
+	"time"
 
 	"go.uber.org/zap"
 	"msgnr/internal/analytics"
@@ -17,6 +18,8 @@ import (
 func (h *Handler) analyticsError(w http.ResponseWriter, err error) {
 	status, code, message := 500, "internal_error", "Analytics request failed"
 	switch {
+	case errors.Is(err, analytics.ErrCoderState):
+		status, code, message = 409, "coder_state_changed", err.Error()
 	case errors.Is(err, analytics.ErrStaleTarget):
 		status, code, message = 409, "stale_target", err.Error()
 	case errors.Is(err, analytics.ErrBadRequest):
@@ -171,6 +174,19 @@ func (h *Handler) analyticsRouter(w http.ResponseWriter, r *http.Request, p auth
 			if err = analyticsDecode(w, r, &req); err == nil {
 				result, err = svc.Renew(r.Context(), id, p.UserID, token, req.WorkerID)
 			}
+		case "report":
+			entryID, parseErr := analytics.ParseID(r.URL.Query().Get("entry_id"))
+			if parseErr != nil {
+				h.analyticsError(w, parseErr)
+				return
+			}
+			// Report transfers outlive JSON request deadlines. Authentication and a
+			// lease are required before the service accepts any bytes.
+			rc := http.NewResponseController(w)
+			_ = rc.SetReadDeadline(time.Time{})
+			_ = rc.SetWriteDeadline(time.Time{})
+			err = svc.UploadReport(r.Context(), id, p.UserID, token, entryID, r.Body, r.ContentLength)
+			result = struct{}{}
 		case "updates":
 			var req analytics.UpdateRequest
 			if err = analyticsDecode(w, r, &req); err == nil {
@@ -185,6 +201,8 @@ func (h *Handler) analyticsRouter(w http.ResponseWriter, r *http.Request, p auth
 			}
 			result = map[string]any{}
 		case "reset-complete":
+			// Removing large numbers of reports can outlive a JSON response deadline.
+			_ = http.NewResponseController(w).SetWriteDeadline(time.Time{})
 			result, err = svc.CompleteReset(r.Context(), id, p.UserID, token)
 		case "release":
 			err = svc.Release(r.Context(), id, p.UserID, token)

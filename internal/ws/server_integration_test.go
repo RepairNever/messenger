@@ -19,6 +19,7 @@ import (
 	"msgnr/internal/database"
 	"msgnr/internal/documents"
 	packetspb "msgnr/internal/gen/proto"
+	"msgnr/internal/tasks"
 	"msgnr/internal/testdb"
 )
 
@@ -384,6 +385,46 @@ func TestIntegration_MemberReadRequestsRejectNonMembers(t *testing.T) {
 	}
 }
 
+func TestIntegration_TaskCollabReadySubscriberSuppliesSavedDescription(t *testing.T) {
+	pool, _ := testdb.New(t)
+	ctx := context.Background()
+	userID := seedDocumentCollabUser(t, ctx, pool, "Viewer")
+	service := tasks.NewService(pool, nil)
+	template, err := service.CreateTemplate(ctx, tasks.CreateTemplateParams{Prefix: "SYNC", ActorID: userID})
+	require.NoError(t, err)
+	status, err := service.CreateStatus(ctx, tasks.CreateStatusParams{Code: "sync", Name: "Open", ActorID: userID})
+	require.NoError(t, err)
+	markdown := "**saved**"
+	task, err := service.CreateTask(ctx, tasks.CreateTaskParams{
+		TemplateID: template.ID, StatusID: status.ID, Title: "Shared task", Description: &markdown, ActorID: userID,
+	})
+	require.NoError(t, err)
+	srv := newTestServer(nil)
+	srv.SetTasksService(service)
+	subscribe := func(ch chan outboundMsg, token string, snapshot []byte) *packetspb.TaskDescriptionCollabSubscribeResponse {
+		t.Helper()
+		env := &packetspb.Envelope{RequestId: uuid.NewString(), Payload: &packetspb.Envelope_TaskDescriptionCollabSubscribeRequest{
+			TaskDescriptionCollabSubscribeRequest: &packetspb.TaskDescriptionCollabSubscribeRequest{TaskId: task.ID.String(), SeedToken: &token, SeedSnapshot: snapshot},
+		}}
+		var response *packetspb.Envelope
+		srv.handleDomainPayload(ctx, env, documentCollabPrincipal(userID), uuid.Nil, false, ch, func(reply *packetspb.Envelope) bool {
+			response = reply
+			return true
+		})
+		require.Equal(t, env.RequestId, response.GetRequestId())
+		require.Equal(t, markdown, response.GetTaskDescriptionCollabSubscribeResponse().GetPersistedMarkdown())
+		return response.GetTaskDescriptionCollabSubscribeResponse()
+	}
+	parked, ready := make(chan outboundMsg, 8), make(chan outboundMsg, 8)
+	subscribe(parked, "", nil)
+	offer := subscribe(ready, "", nil)
+	require.EqualValues(t, 2, offer.GetSubscriberCount())
+	require.NotEmpty(t, offer.GetSeedToken())
+	winner := subscribe(ready, offer.GetSeedToken(), []byte{1, 2, 3})
+	require.Equal(t, []byte{1, 2, 3}, winner.GetRoomSnapshot())
+	require.Equal(t, winner.GetRoomSnapshot(), subscribe(parked, "", nil).GetRoomSnapshot())
+}
+
 func TestIntegration_DocumentContentCollabSubscribeReturnsPersistedMarkdownAndRoomSnapshot(t *testing.T) {
 	pool, _ := testdb.New(t)
 	ctx := context.Background()
@@ -392,7 +433,7 @@ func TestIntegration_DocumentContentCollabSubscribeReturnsPersistedMarkdownAndRo
 
 	existingSession := make(chan outboundMsg, 1)
 	roomSnapshot := []byte{9, 8, 7, 6}
-	srv.joinCollabRoom(collabEntityDocument, documentID.String(), existingSession)
+	srv.joinCollabRoom(collabEntityDocument, documentID.String(), existingSession, "")
 	require.True(t, srv.setDocumentCollabRoomSnapshot(documentID.String(), existingSession, roomSnapshot))
 
 	outboundCh := make(chan outboundMsg, 1)
@@ -467,8 +508,8 @@ func TestIntegration_DocumentContentCollabMessageCachesFullStateAndRelaysIncreme
 
 	senderCh := make(chan outboundMsg, 1)
 	recipientCh := make(chan outboundMsg, 1)
-	srv.joinCollabRoom(collabEntityDocument, documentID.String(), senderCh)
-	srv.joinCollabRoom(collabEntityDocument, documentID.String(), recipientCh)
+	srv.joinCollabRoom(collabEntityDocument, documentID.String(), senderCh, "")
+	srv.joinCollabRoom(collabEntityDocument, documentID.String(), recipientCh, "")
 
 	fullStatePayload := encodeCollabSyncFrameForTest(taskCollabSyncFrameTypeFullState, []byte("late-join-snapshot"))
 	srv.handleDomainPayload(ctx, &packetspb.Envelope{

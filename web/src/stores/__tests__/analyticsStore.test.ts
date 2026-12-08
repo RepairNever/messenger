@@ -282,30 +282,59 @@ it('coalesces invalidations received while history is loading and recovers the n
   expect(store.questions[0]?.id).toBe('q')
 })
 
-it.each([
+describe.each([
   ['propose', '/openspec-propose'],
   ['update', '/openspec-update-change'],
-] as const)('%s sends %s once and preserves the draft across retries', async (command, body) => {
-  const store = useAnalyticsStore()
-  await store.openTask('A')
-  const shortcut = command === 'update' ? store.updateChange : store.propose
-  store.draft = body
-  vi.mocked(api.apiSubmitAnalysisInput).mockRejectedValueOnce(new Error('Lost reply'))
-  expect(await shortcut()).toBe(false)
-  const saved = vi.mocked(api.apiSubmitAnalysisInput).mock.calls[0]![1]
-  expect(saved).toMatchObject({ kind: 'message', body })
-  expect(store.draft).toBe(body)
-  const receipt = deferred<api.InputReceipt>()
-  vi.mocked(api.apiSubmitAnalysisInput).mockReturnValueOnce(receipt.promise)
-  const first = shortcut(), second = shortcut()
-  expect(store.isSaving(command)).toBe(true)
-  expect(store.isSaving('send')).toBe(false)
-  receipt.resolve({ input: { id: 'i' } as api.Input, entry: entry('receipt', '1', 'input', {}) })
-  await Promise.all([first, second])
-  expect(api.apiSubmitAnalysisInput).toHaveBeenCalledTimes(2)
-  expect(vi.mocked(api.apiSubmitAnalysisInput).mock.calls[1]![1]).toEqual(saved)
-  expect(store.draft).toBe(body)
-  expect(store.saving).toBe(false)
+] as const)('%s shortcut', (action, command) => {
+  it('includes the draft, deduplicates retries and clears it only after acceptance', async () => {
+    const store = useAnalyticsStore()
+    await store.openTask('A')
+    const shortcut = action === 'update' ? store.updateChange : store.propose
+    const draft = '  Keep $HOME, $$ and $& literal.\nУточнить решение.\n'
+    store.draft = draft
+    vi.mocked(api.apiSubmitAnalysisInput).mockRejectedValueOnce(new Error('Lost reply'))
+    expect(await shortcut()).toBe(false)
+    const saved = vi.mocked(api.apiSubmitAnalysisInput).mock.calls[0]![1]
+    expect(saved).toMatchObject({ kind: 'message', body: `${command}\n${draft}` })
+    expect(store.draft).toBe(draft)
+    const receipt = deferred<api.InputReceipt>()
+    vi.mocked(api.apiSubmitAnalysisInput).mockReturnValueOnce(receipt.promise)
+    const first = shortcut(), second = shortcut()
+    expect(store.isSaving(action)).toBe(true)
+    expect(store.isSaving('send')).toBe(false)
+    expect(store.draft).toBe(draft)
+    receipt.resolve({ input: { id: 'i' } as api.Input, entry: entry('receipt', '1', 'input', {}) })
+    expect(await Promise.all([first, second])).toEqual([true, true])
+    expect(api.apiSubmitAnalysisInput).toHaveBeenCalledTimes(2)
+    expect(vi.mocked(api.apiSubmitAnalysisInput).mock.calls[1]![1]).toEqual(saved)
+    expect(store.draft).toBe('')
+    expect(store.saving).toBe(false)
+  })
+
+  it('preserves text typed while the command is being sent', async () => {
+    const store = useAnalyticsStore()
+    await store.openTask('A')
+    const shortcut = action === 'update' ? store.updateChange : store.propose
+    store.draft = 'Use the latest decision'
+    const receipt = deferred<api.InputReceipt>()
+    vi.mocked(api.apiSubmitAnalysisInput).mockReturnValueOnce(receipt.promise)
+    const pending = shortcut()
+    store.draft = 'One more decision'
+    receipt.resolve({ input: { id: 'i' } as api.Input, entry: entry('receipt', '1', 'input', {}) })
+    expect(await pending).toBe(true)
+    expect(vi.mocked(api.apiSubmitAnalysisInput).mock.calls[0]![1].body).toBe(`${command}\nUse the latest decision`)
+    expect(store.draft).toBe('One more decision')
+  })
+
+  it.each(['', ' \n\t'])('sends the bare command when the draft is blank (%j)', async (draft) => {
+    const store = useAnalyticsStore()
+    await store.openTask('A')
+    const shortcut = action === 'update' ? store.updateChange : store.propose
+    store.draft = draft
+    expect(await shortcut()).toBe(true)
+    expect(vi.mocked(api.apiSubmitAnalysisInput).mock.calls[0]![1]).toMatchObject({ kind: 'message', body: command })
+    expect(store.draft).toBe('')
+  })
 })
 
 it('opens an externally started conversation only for the open task, including when collapsed', async () => {

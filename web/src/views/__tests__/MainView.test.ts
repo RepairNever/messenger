@@ -1209,6 +1209,20 @@ describe('MainView server unavailable state', () => {
     expect(wrapper.find('[data-testid="documents-sidebar"]').exists()).toBe(true)
   })
 
+  it('opens Calendar from the rail when named calendars are disabled', async () => {
+    await appRouter.push('/login')
+    useAuthStore().authState = 'AUTHENTICATED'
+    vi.mocked(apiGetFeatures).mockResolvedValue({ ...baseFeatures, user_calendars: false })
+    await appRouter.push('/')
+    const wrapper = mountAtRoute(appRouter)
+    await wrapper.get('[data-testid="mode-calendar"]').trigger('click')
+    await vi.waitFor(() => expect(wrapper.find('[data-testid="calendar-mode"]').exists()).toBe(true))
+    expect(appRouter.currentRoute.value.path).toBe('/calendar')
+    expect(wrapper.get('[data-testid="mode-calendar"]').classes()).toContain('bg-sidebar-active')
+    expect(wrapper.find('nav[aria-label="Calendars"]').exists()).toBe(false)
+    wrapper.unmount()
+  })
+
   it.each(['disabled', 'missing', 'unavailable'])('hides Dayoffs and redirects a direct link when the flag is %s', async state => {
     await appRouter.push('/login')
     useAuthStore().authState = 'AUTHENTICATED'

@@ -19,6 +19,7 @@ import (
 	"msgnr/internal/auth"
 	"msgnr/internal/bootstrap"
 	"msgnr/internal/botapi"
+	"msgnr/internal/calendar"
 	"msgnr/internal/calls"
 	"msgnr/internal/chat"
 	"msgnr/internal/config"
@@ -224,6 +225,7 @@ func main() {
 		cfg.TaskGroupPortionMaxLimit,
 	)
 	analyticsSvc := analytics.NewService(db.Pool, cfg, log)
+	analyticsSvc.SetReportStorage(storageClient)
 	dmCtx, stopAnalyticsDMs := context.WithCancel(context.Background())
 	analyticsDMsDone := make(chan struct{})
 	go func() {
@@ -270,6 +272,7 @@ func main() {
 	analyticsHandler.RegisterRoutes(mux)
 	documentsHandler.RegisterRoutes(mux)
 	dayoffsHandler.RegisterRoutes(mux)
+	calendar.NewHandler(db.Pool, authSvc, cfg.UserCalendarsEnabled, log).RegisterRoutes(mux)
 	integrationsHandler.RegisterRoutes(mux)
 	pushHandler.RegisterRoutes(mux)
 	if botHandler != nil {

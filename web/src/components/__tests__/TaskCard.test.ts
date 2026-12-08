@@ -1,8 +1,11 @@
-import { reactive, ref } from 'vue'
+import { computed, reactive, ref, shallowRef } from 'vue'
+import * as Y from 'yjs'
+import type { Editor } from '@tiptap/core'
+import { createTaskDescriptionSnapshot } from '@/editor/taskDescriptionSchema'
 import { flushPromises, mount } from '@vue/test-utils'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import TaskCard from '@/components/tasks/TaskCard.vue'
-import type { Task } from '@/services/http/tasksApi'
+import { TasksApiConflictError, type Task } from '@/services/http/tasksApi'
 import {
   loadSubtaskCreateDraft,
   saveSubtaskCreateDraft,
@@ -15,6 +18,10 @@ const platformMocks = vi.hoisted(() => ({
   exportTaskToPdfBlob: vi.fn(),
 }))
 const clipboardWriteText = vi.fn()
+const sessionUserIds = ref<string[] | null>(null)
+let liveDoc: Y.Doc | undefined
+const liveSynced = ref(false)
+let onRoomReplaced: (markdown: string) => void
 const analyticsMock = reactive({ enabled: false, refreshFeatures: vi.fn(async () => {}) })
 vi.mock('@/stores/analytics', () => ({ useAnalyticsStore: () => analyticsMock }))
 
@@ -169,18 +176,25 @@ vi.mock('@/services/taskPdfExport', () => ({
 }))
 
 vi.mock('@/composables/useTaskDescriptionCollab', () => ({
-  useTaskDescriptionCollab: () => ({
-    doc: ref({}),
-    provider: ref({ awareness: { states: new Map() } }),
-    subscribeError: ref(''),
-    serverMarkdown: ref<string | null>(null),
-    allowLocalDraftSeed: ref(true),
-    hasRemotePeers: ref(false),
-  }),
+  useTaskDescriptionCollab: (params: { onRoomReplaced: (markdown: string) => void }) => {
+    onRoomReplaced = params.onRoomReplaced
+    return {
+      doc: shallowRef(liveDoc ?? {}),
+      provider: shallowRef(liveDoc ? null : { awareness: { states: new Map() } }),
+      subscribeError: ref(''),
+      serverMarkdown: ref<string | null>(null),
+      allowLocalDraftSeed: ref(!liveDoc),
+      hasRemotePeers: ref(false),
+      hasSyncedContent: liveDoc ? liveSynced : ref(false),
+      waitingForInitialSync: liveDoc ? computed(() => !liveSynced.value) : ref(false),
+      sessionUserIds,
+    }
+  },
 }))
 
 function mountTaskCard() {
   return mount(TaskCard, {
+    attachTo: liveDoc ? document.body : undefined,
     props: { templateFilter: null },
     global: {
       stubs: {
@@ -189,18 +203,238 @@ function mountTaskCard() {
         TaskAttachments: true,
         TaskComments: true,
         TaskAnalytic: true,
-        TaskDescriptionEditor: {
+        TaskCoder: true,
+        TaskDescriptionEditor: liveDoc ? false : {
+          name: 'TaskDescriptionEditor',
           props: ['modelValue'],
-          emits: ['update:modelValue', 'blur'],
-          template: '<textarea data-testid="description-stub" :value="modelValue" @input="$emit(\'update:modelValue\', $event.target.value)" @blur="$emit(\'blur\')" />',
+          emits: ['update:modelValue', 'localEdit', 'blur'],
+          template: '<textarea data-testid="description-stub" :value="modelValue" @input="$emit(\'localEdit\', $event.target.value); $emit(\'update:modelValue\', $event.target.value)" @blur="$emit(\'blur\')" />',
         },
       },
     },
   })
 }
 
+async function openSyncedTask(source: string) {
+  const doc = new Y.Doc()
+  liveDoc = doc
+  tasksStoreMock.selectedTask = { ...selectedTask, description: source }
+  const wrapper = mountTaskCard()
+  await vi.waitFor(() => expect(wrapper.findComponent({ name: 'EditorContent' }).exists()).toBe(true))
+  Y.applyUpdate(doc, createTaskDescriptionSnapshot(source), 'remote-snapshot')
+  liveSynced.value = true
+  await flushPromises()
+  const editor = wrapper.getComponent({ name: 'EditorContent' }).props('editor') as Editor
+  return { wrapper, editor, doc }
+}
+
 describe('TaskCard', () => {
+  it('preserves the saved source when opening, syncing, focusing and closing the real editor', async () => {
+    vi.useFakeTimers()
+    const source = '* item\r\n* next'
+    const { wrapper, editor, doc } = await openSyncedTask(source)
+    try {
+      expect(editor.getText()).toContain('item')
+      editor.view.focus()
+      editor.view.dom.blur()
+      await vi.advanceTimersByTimeAsync(11_000)
+      expect(wrapper.getComponent({ name: 'TaskDescriptionEditor' }).props('modelValue')).toBe(source)
+    } finally {
+      wrapper.unmount()
+      doc.destroy()
+      vi.useRealTimers()
+    }
+    expect(tasksStoreMock.updateTaskDescription).not.toHaveBeenCalled()
+  })
+
+  it('saves rendered formatting and text only from the editing tab, including undo and redo', async () => {
+    vi.useFakeTimers()
+    const writer = await openSyncedTask('* item')
+    const viewer = await openSyncedTask('* item')
+    try {
+      writer.editor.commands.selectAll()
+      expect(writer.editor.commands.toggleBold()).toBe(true)
+      expect(writer.editor.commands.undo()).toBe(true)
+      await vi.advanceTimersByTimeAsync(1000)
+      expect(writer.wrapper.getComponent({ name: 'TaskDescriptionEditor' }).props('modelValue')).toBe('* item')
+      expect(tasksStoreMock.updateTaskDescription).not.toHaveBeenCalled()
+
+      expect(writer.editor.commands.redo()).toBe(true)
+      Y.applyUpdate(viewer.doc, Y.encodeStateAsUpdate(writer.doc), 'remote')
+      await flushPromises()
+      expect(viewer.editor.getHTML()).toContain('<strong>item</strong>')
+      viewer.wrapper.getComponent({ name: 'TaskDescriptionEditor' }).vm.$emit('blur')
+      expect(tasksStoreMock.updateTaskDescription).not.toHaveBeenCalled()
+      await vi.advanceTimersByTimeAsync(1000)
+      expect(tasksStoreMock.updateTaskDescription.mock.calls).toEqual([['task-1', '- **item**', { baseDescription: '* item' }]])
+
+      expect(writer.editor.isDestroyed).toBe(false)
+      let textStart = 0
+      writer.editor.state.doc.descendants((node, pos) => {
+        if (node.text === 'item') textStart = pos
+      })
+      expect(textStart).toBeGreaterThan(0)
+      writer.editor.view.dispatch(writer.editor.state.tr.insertText('new ', textStart, textStart))
+      expect(writer.editor.getText()).toContain('new item')
+      await vi.advanceTimersByTimeAsync(1000)
+      expect(tasksStoreMock.updateTaskDescription).toHaveBeenCalledTimes(2)
+      expect(tasksStoreMock.updateTaskDescription).toHaveBeenLastCalledWith('task-1', '- **new item**', { baseDescription: '- **item**' })
+    } finally {
+      writer.wrapper.unmount()
+      viewer.wrapper.unmount()
+      writer.doc.destroy()
+      viewer.doc.destroy()
+      vi.useRealTimers()
+    }
+    expect(tasksStoreMock.updateTaskDescription).toHaveBeenCalledTimes(2)
+  })
+
+  it('autosaves a rich-text paste once while the second viewer displays it', async () => {
+    vi.useFakeTimers()
+    const writer = await openSyncedTask('original')
+    const viewer = await openSyncedTask('original')
+    try {
+      writer.editor.commands.selectAll()
+      await writer.wrapper.get('.ProseMirror').trigger('paste', {
+        clipboardData: { files: [], getData: (type: string) => type === 'text/plain' ? 'pasted text' : '' },
+      })
+      Y.applyUpdate(viewer.doc, Y.encodeStateAsUpdate(writer.doc), 'remote')
+      await flushPromises()
+      expect(viewer.editor.getText()).toBe('pasted text')
+      expect(tasksStoreMock.updateTaskDescription).not.toHaveBeenCalled()
+      await vi.advanceTimersByTimeAsync(1000)
+    } finally {
+      writer.wrapper.unmount()
+      viewer.wrapper.unmount()
+      writer.doc.destroy()
+      viewer.doc.destroy()
+      vi.useRealTimers()
+    }
+    expect(tasksStoreMock.updateTaskDescription.mock.calls).toEqual([['task-1', 'pasted text', { baseDescription: 'original' }]])
+  })
+
+  it('saves a deliberate source-only list marker change', async () => {
+    vi.useFakeTimers()
+    const { wrapper, doc } = await openSyncedTask('* item')
+    try {
+      await wrapper.get('[data-testid="task-description-tab-markdown"]').trigger('click')
+      const input = wrapper.get<HTMLTextAreaElement>('[data-testid="task-description-markdown-input"]')
+      expect(input.element.value).toBe('* item')
+      await input.setValue('- item')
+      await vi.advanceTimersByTimeAsync(11_000)
+      expect(tasksStoreMock.updateTaskDescription.mock.calls).toEqual([['task-1', '- item', { baseDescription: '* item' }]])
+    } finally {
+      wrapper.unmount()
+      doc.destroy()
+      vi.useRealTimers()
+    }
+  })
+
+  it('preserves a link-definition-only source when switching back to Rendered', async () => {
+    vi.useFakeTimers()
+    const { wrapper, editor, doc } = await openSyncedTask('old')
+    try {
+      const source = '[ref]: https://example.org'
+      await wrapper.get('[data-testid="task-description-tab-markdown"]').trigger('click')
+      await wrapper.get('[data-testid="task-description-markdown-input"]').setValue(source)
+      await wrapper.get('[data-testid="task-description-tab-rendered"]').trigger('click')
+      await vi.advanceTimersByTimeAsync(1000)
+      expect(editor.getText().trim()).toBe(source)
+      expect(tasksStoreMock.updateTaskDescription.mock.calls).toEqual([['task-1', source, { baseDescription: 'old' }]])
+    } finally {
+      wrapper.unmount()
+      doc.destroy()
+      vi.useRealTimers()
+    }
+  })
+
+  it('retains a conflicting draft until its author reviews the saved version', async () => {
+    vi.useFakeTimers()
+    const wrapper = mountTaskCard()
+    try {
+      tasksStoreMock.updateTaskDescription.mockRejectedValueOnce(
+        new TasksApiConflictError('The saved description changed', 409, { latest_description: 'saved externally' }),
+      )
+      await wrapper.get('[data-testid="description-stub"]').setValue('my version')
+      await vi.advanceTimersByTimeAsync(11_000)
+      const alert = wrapper.get('[role="alert"]')
+      expect(alert.text()).toContain('saved externally')
+      expect(tasksStoreMock.updateTaskDescription).toHaveBeenCalledTimes(1)
+      await alert.get('button').trigger('click')
+      expect(tasksStoreMock.updateTaskDescription).toHaveBeenLastCalledWith('task-1', 'my version', { baseDescription: 'saved externally' })
+    } finally {
+      wrapper.unmount()
+      vi.useRealTimers()
+    }
+  })
+
+  it('retries a failed local edit and stops after acknowledgment', async () => {
+    vi.useFakeTimers()
+    const wrapper = mountTaskCard()
+    try {
+      tasksStoreMock.updateTaskDescription.mockRejectedValueOnce(new Error('Disconnected'))
+      await wrapper.get('[data-testid="description-stub"]').setValue('edited here')
+      await vi.advanceTimersByTimeAsync(800)
+      expect(wrapper.text()).toContain('Disconnected. Retrying...')
+      await vi.advanceTimersByTimeAsync(12_000)
+      expect(tasksStoreMock.updateTaskDescription.mock.calls).toEqual([
+        ['task-1', 'edited here', { baseDescription: selectedTask.description }],
+        ['task-1', 'edited here', { baseDescription: selectedTask.description }],
+      ])
+      expect(wrapper.text()).not.toContain('Retrying...')
+    } finally {
+      wrapper.unmount()
+      vi.useRealTimers()
+    }
+  })
+
+  it('displays snapshots and edits from a departing peer without saving them', async () => {
+    const wrapper = mountTaskCard()
+    const editor = wrapper.getComponent({ name: 'TaskDescriptionEditor' })
+    for (const revision of ['cached revision', 'newer shared revision']) {
+      editor.vm.$emit('update:modelValue', revision)
+      await flushPromises()
+      editor.vm.$emit('blur')
+    }
+    expect(tasksStoreMock.updateTaskDescription).not.toHaveBeenCalled()
+    editor.vm.$emit('update:modelValue', 'live edit from a departing peer')
+    await flushPromises()
+    wrapper.unmount()
+    expect(tasksStoreMock.updateTaskDescription).not.toHaveBeenCalled()
+  })
+
+  it('retains an unsaved draft when a reconnect replaces the room and avoids saving over it', async () => {
+    const wrapper = mountTaskCard()
+    const editor = wrapper.get('[data-testid="description-stub"]')
+    await editor.setValue('my pending draft')
+    onRoomReplaced('new shared revision')
+    await flushPromises()
+    expect((editor.element as HTMLTextAreaElement).value).toBe('new shared revision')
+    expect((wrapper.get('textarea[readonly]').element as HTMLTextAreaElement).value).toBe('my pending draft')
+    await editor.trigger('blur')
+    wrapper.unmount()
+    expect(tasksStoreMock.updateTaskDescription).not.toHaveBeenCalled()
+  })
+
+  it('counts viewers once, puts me first and updates when a session leaves', async () => {
+    const wrapper = mountTaskCard()
+    sessionUserIds.value = ['u-2', 'u-1', 'u-1']
+    await flushPromises()
+    const roster = () => wrapper.get('[data-testid="task-active-collaborators"]').text()
+    expect(roster()).toBe('active collaborators (2): me (2 sessions), Updater User')
+    sessionUserIds.value = ['u-2', 'u-1']
+    await flushPromises()
+    expect(roster()).toBe('active collaborators (2): me, Updater User')
+    sessionUserIds.value = ['u-1']
+    await flushPromises()
+    expect(roster()).toBe('active collaborators (1): me')
+    wrapper.unmount()
+  })
+
   beforeEach(() => {
+    liveDoc = undefined
+    liveSynced.value = false
+    sessionUserIds.value = null
     analyticsMock.enabled = false
     storage.clear()
     vi.clearAllMocks()
@@ -226,15 +460,18 @@ describe('TaskCard', () => {
     }
   })
 
-  it('mounts Analytic only after enabled capabilities are known', async () => {
+  it('mounts Analytic and Coder only after enabled capabilities are known', async () => {
     const wrapper = mountTaskCard()
     expect(wrapper.find('task-analytic-stub').exists()).toBe(false)
+    expect(wrapper.find('task-coder-stub').exists()).toBe(false)
     analyticsMock.enabled = true
     await flushPromises()
     expect(wrapper.get('task-analytic-stub').attributes('taskid')).toBe('task-1')
+    expect(wrapper.get('task-coder-stub').attributes('taskid')).toBe('task-1')
     analyticsMock.enabled = false
     await flushPromises()
     expect(wrapper.find('task-analytic-stub').exists()).toBe(false)
+    expect(wrapper.find('task-coder-stub').exists()).toBe(false)
   })
 
   it('shows rendered/markdown tabs in always-on description editor', async () => {
@@ -269,59 +506,27 @@ describe('TaskCard', () => {
 
   it('autosaves trimmed markdown description without edit mode', async () => {
     vi.useFakeTimers()
-    const wrapper = mount(TaskCard, {
-      props: { templateFilter: null },
-      global: {
-        stubs: {
-          TaskFieldInput: true,
-          UserAvatar: true,
-          TaskAttachments: true,
-          TaskComments: true,
-        TaskAnalytic: true,
-          TaskDescriptionEditor: {
-            props: ['modelValue'],
-            emits: ['update:modelValue'],
-            template: '<textarea data-testid="description-stub" :value="modelValue" @input="$emit(\'update:modelValue\', $event.target.value)" />',
-          },
-        },
-      },
-    })
+    const wrapper = mountTaskCard()
     await flushPromises()
 
     await wrapper.get('[data-testid="description-stub"]').setValue('  ## Edited\\n\\nBody  ')
     vi.advanceTimersByTime(900)
     await flushPromises()
 
-    expect(tasksStoreMock.updateTaskDescription).toHaveBeenCalledWith('task-1', '## Edited\\n\\nBody')
+    expect(tasksStoreMock.updateTaskDescription).toHaveBeenCalledWith('task-1', '## Edited\\n\\nBody', { baseDescription: selectedTask.description })
     vi.useRealTimers()
   })
 
   it('sends null description when markdown is empty', async () => {
     vi.useFakeTimers()
-    const wrapper = mount(TaskCard, {
-      props: { templateFilter: null },
-      global: {
-        stubs: {
-          TaskFieldInput: true,
-          UserAvatar: true,
-          TaskAttachments: true,
-          TaskComments: true,
-        TaskAnalytic: true,
-          TaskDescriptionEditor: {
-            props: ['modelValue'],
-            emits: ['update:modelValue'],
-            template: '<textarea data-testid="description-stub" :value="modelValue" @input="$emit(\'update:modelValue\', $event.target.value)" />',
-          },
-        },
-      },
-    })
+    const wrapper = mountTaskCard()
     await flushPromises()
 
     await wrapper.get('[data-testid="description-stub"]').setValue('   ')
     vi.advanceTimersByTime(900)
     await flushPromises()
 
-    expect(tasksStoreMock.updateTaskDescription).toHaveBeenCalledWith('task-1', null)
+    expect(tasksStoreMock.updateTaskDescription).toHaveBeenCalledWith('task-1', null, { baseDescription: selectedTask.description })
     vi.useRealTimers()
   })
 

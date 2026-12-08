@@ -88,10 +88,10 @@
 
     <input
       v-else-if="field.type === 'datetime'"
-      :value="value as string"
+      :value="localDateTimeInput(value)"
       type="datetime-local"
       class="field-input"
-      @input="emit('update:value', ($event.target as HTMLInputElement).value)"
+      @input="onDateTimeInput"
     />
 
     <div
@@ -338,11 +338,23 @@ function resolveEnumLabel(code: string): string {
 
 // ---- Formatters ----
 function formatDate(v: string): string {
-  return v ? new Date(v).toLocaleDateString() : ''
+  return v ? new Date(v).toLocaleDateString(undefined, { calendar: 'gregory', timeZone: 'UTC' }) : ''
 }
 
 function formatDatetime(v: string): string {
-  return v ? new Date(v).toLocaleString() : ''
+  return v ? new Date(v).toLocaleString(undefined, { calendar: 'gregory' }) : ''
+}
+
+function localDateTimeInput(value: unknown): string {
+  if (typeof value !== 'string' || !value) return ''
+  const instant = new Date(value)
+  if (Number.isNaN(instant.getTime())) return ''
+  return new Date(instant.getTime() - instant.getTimezoneOffset() * 60_000).toISOString().slice(0, -1)
+}
+
+function onDateTimeInput(event: Event) {
+  const value = (event.target as HTMLInputElement).value
+  emit('update:value', value ? new Date(value).toISOString() : '')
 }
 </script>
 

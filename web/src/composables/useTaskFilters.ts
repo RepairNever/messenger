@@ -5,6 +5,7 @@ const filtersVisible = ref(false)
 const selectedStatusIds = ref<string[]>([])
 const selectedTemplateId = ref<string | null>(null)
 const selectedAssigneeIds = ref<string[]>([])
+const selectedCreatorIds = ref<string[]>([])
 const selectedDictionaryEnumCodes = ref<Record<string, string[]>>({})
 const createdFrom = ref('')
 const createdTo = ref('')
@@ -17,6 +18,7 @@ export function useTaskFilters() {
     selectedStatusIds,
     selectedTemplateId,
     selectedAssigneeIds,
+    selectedCreatorIds,
     selectedDictionaryEnumCodes,
     createdFrom,
     createdTo,

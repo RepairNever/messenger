@@ -61,6 +61,17 @@ describe('TaskFieldInput', () => {
     })
   })
 
+  it('renders a stored instant in the local date-time input and saves the selected local time', async () => {
+    const instant = new Date(2026, 6, 2, 1, 15)
+    const wrapper = mount(TaskFieldInput, {
+      props: { field: { ...baseField, type: 'datetime' }, value: instant.toISOString(), mode: 'edit' },
+    })
+    const input = wrapper.get<HTMLInputElement>('input[type="datetime-local"]')
+    expect(input.element.value).toBe('2026-07-02T01:15')
+    await input.setValue('2026-07-03T02:30')
+    expect(wrapper.emitted('update:value')).toEqual([[new Date(2026, 6, 3, 2, 30).toISOString()]])
+  })
+
   it('renders searchable combobox for enum fields instead of a native select', async () => {
     const wrapper = mount(TaskFieldInput, {
       props: {

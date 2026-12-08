@@ -14,7 +14,8 @@ import (
 // Features is the flat JSON response from GET /api/features.
 type Features struct {
 	Analytics
-	Dayoffs bool `json:"dayoffs"`
+	UserCalendars bool `json:"user_calendars"`
+	Dayoffs       bool `json:"dayoffs"`
 }
 
 // Analytics is the subset also advertised to the OpenSpec worker.
@@ -26,8 +27,9 @@ type Analytics struct {
 func Resolve(ctx context.Context, cfg *config.Config, pool *pgxpool.Pool) (Features, error) {
 	analytics, err := ResolveAnalytics(ctx, cfg, analyticsqueries.New(pool))
 	return Features{
-		Analytics: analytics,
-		Dayoffs:   cfg.DayoffsEnabled,
+		Analytics:     analytics,
+		Dayoffs:       cfg.DayoffsEnabled,
+		UserCalendars: cfg.UserCalendarsEnabled,
 	}, err
 }
 

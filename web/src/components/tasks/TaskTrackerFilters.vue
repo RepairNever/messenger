@@ -11,7 +11,8 @@
         <input
           v-model="searchInput"
           type="text"
-          placeholder="Search by ID, title, description…"
+          aria-label="Search tasks"
+          placeholder="Search ID, title, description, custom fields, comments…"
           class="w-full bg-chat-input border border-chat-border rounded pl-9 pr-3 py-1.5 text-sm text-white placeholder-gray-500 outline-none focus:border-accent"
           @input="onSearchInput"
         />
@@ -85,39 +86,42 @@
         </div>
       </div>
 
-      <div v-if="hasAssigneeFields" class="relative" ref="assigneeDropdownEl">
+      <div v-for="filter in userFilters" :key="filter.label" class="relative" data-user-filter>
         <button
+          type="button"
           class="filter-chip"
-          :class="selectedAssigneeIds.length ? 'active' : ''"
-          @click="assigneeDropdownOpen = !assigneeDropdownOpen"
+          :class="{ active: filter.selectedIds.length }"
+          :aria-expanded="openUserFilter === filter"
+          @click="openUserFilter = openUserFilter === filter ? null : filter"
         >
-          Assignee
-          <span v-if="selectedAssigneeIds.length" class="filter-chip-count">{{ selectedAssigneeIds.length }}</span>
+          {{ filter.label }}
+          <span v-if="filter.selectedIds.length" class="filter-chip-count">{{ filter.selectedIds.length }}</span>
           <svg class="w-3 h-3 ml-1" fill="none" stroke="currentColor" stroke-width="2.5" viewBox="0 0 24 24"><path d="m6 9 6 6 6-6" /></svg>
         </button>
-        <div v-if="assigneeDropdownOpen" class="dropdown-menu dropdown-menu--tall dropdown-menu--assignee w-56">
+        <div v-if="openUserFilter === filter" class="dropdown-menu dropdown-menu--tall dropdown-menu--user w-56">
           <div
-            v-if="selectedAssigneeIds.length && !resolveAssigneeFieldId()"
+            v-if="filter === assigneeFilter && selectedAssigneeIds.length && !resolveAssigneeFieldId()"
             class="px-3 py-2 text-xs text-amber-400 border-b border-chat-border"
           >
             Select a template to apply this filter.
           </div>
           <div class="p-2 border-b border-chat-border">
             <input
-              v-model="assigneeSearch"
+              v-model="filter.search"
               type="text"
               placeholder="Search users…"
-              class="w-full bg-chat-bg border border-chat-border rounded px-2 py-1 text-white text-sm outline-none focus:border-accent"
+              :aria-label="`Search ${filter.label.toLowerCase()}s`"
+              class="w-full bg-chat-bg border border-chat-border rounded px-2 py-1 text-app-text text-sm outline-none focus:border-accent"
             />
           </div>
-          <div class="assignee-dropdown-list py-1">
+          <div class="user-dropdown-list py-1">
             <div v-if="filteredUserOptions.length === 0" class="px-3 py-2 text-xs text-gray-500">No users found</div>
             <label
               v-for="u in filteredUserOptions"
               :key="u.value"
               class="dropdown-item cursor-pointer"
             >
-              <input type="checkbox" :value="u.value" v-model="selectedAssigneeIds" class="mr-2 accent-accent shrink-0" />
+              <input type="checkbox" :value="u.value" v-model="filter.selectedIds" class="mr-2 accent-accent shrink-0" />
               <UserAvatar
                 :user-id="u.value"
                 :display-name="u.label"
@@ -227,7 +231,7 @@
 </template>
 
 <script setup lang="ts">
-import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
+import { computed, onBeforeUnmount, onMounted, reactive, ref, shallowRef, watch } from 'vue'
 import type { DictionaryFilter, FieldFilter, TaskFilterPayload } from '@/services/http/tasksApi'
 import { useTasksStore } from '@/stores/tasks'
 import { useTaskFilters } from '@/composables/useTaskFilters'
@@ -257,6 +261,7 @@ const {
   selectedStatusIds,
   selectedTemplateId,
   selectedAssigneeIds,
+  selectedCreatorIds,
   selectedDictionaryEnumCodes,
   createdFrom,
   createdTo,
@@ -268,10 +273,6 @@ const templateDropdownOpen = ref(false)
 
 const statusDropdownEl = ref<HTMLElement | null>(null)
 const templateDropdownEl = ref<HTMLElement | null>(null)
-const assigneeDropdownEl = ref<HTMLElement | null>(null)
-
-const assigneeDropdownOpen = ref(false)
-const assigneeSearch = ref('')
 const dictionaryDropdownOpenById = ref<Record<string, boolean>>({})
 const dictionarySearchById = ref<Record<string, string>>({})
 
@@ -279,7 +280,10 @@ const selectedTemplatePrefix = computed(() =>
   tasksStore.activeTemplates.find(t => t.id === selectedTemplateId.value)?.prefix ?? '',
 )
 
-const hasAssigneeFields = computed(() => tasksStore.assigneeFieldIds.length > 0)
+const assigneeFilter = reactive({ label: 'Assignee', selectedIds: selectedAssigneeIds, search: '' })
+const creatorFilter = reactive({ label: 'Creator', selectedIds: selectedCreatorIds, search: '' })
+const userFilters = computed(() => tasksStore.assigneeFieldIds.length ? [assigneeFilter, creatorFilter] : [creatorFilter])
+const openUserFilter = shallowRef<typeof creatorFilter | null>(null)
 
 const userOptions = computed(() =>
   tasksStore.users.map(u => ({
@@ -291,7 +295,7 @@ const userOptions = computed(() =>
 )
 
 const filteredUserOptions = computed(() => {
-  const q = assigneeSearch.value.trim().toLowerCase()
+  const q = openUserFilter.value?.search.trim().toLowerCase()
   return q ? userOptions.value.filter(o => o.label.toLowerCase().includes(q)) : userOptions.value
 })
 
@@ -311,6 +315,7 @@ const activeFilterCount = computed(() =>
   (selectedStatusIds.value.length > 0 ? 1 : 0) +
   (selectedTemplateId.value ? 1 : 0) +
   (selectedAssigneeIds.value.length > 0 ? 1 : 0) +
+  (selectedCreatorIds.value.length > 0 ? 1 : 0) +
   dictionaryActiveFilterCount.value +
   (props.showCreatedDateFilter && (createdFrom.value || createdTo.value) ? 1 : 0) +
   (showSubtasks.value ? 1 : 0),
@@ -353,6 +358,7 @@ function buildFilterPayload(): TaskFilterPayload {
   return {
     search: searchInput.value.trim() || undefined,
     status_ids: selectedStatusIds.value.length ? selectedStatusIds.value : undefined,
+    creator_ids: selectedCreatorIds.value.length ? selectedCreatorIds.value : undefined,
     prefixes: prefix ? [prefix] : undefined,
     include_subtasks: showSubtasks.value,
     ...createdDateFilters,
@@ -438,6 +444,7 @@ function clearFilters() {
   selectedStatusIds.value = []
   selectedTemplateId.value = null
   selectedAssigneeIds.value = []
+  selectedCreatorIds.value = []
   selectedDictionaryEnumCodes.value = {}
   createdFrom.value = ''
   createdTo.value = ''
@@ -452,8 +459,8 @@ function onDocClick(e: MouseEvent) {
   if (templateDropdownEl.value && !templateDropdownEl.value.contains(e.target as Node)) {
     templateDropdownOpen.value = false
   }
-  if (assigneeDropdownEl.value && !assigneeDropdownEl.value.contains(e.target as Node)) {
-    assigneeDropdownOpen.value = false
+  if (!(e.target instanceof Element && e.target.closest('[data-user-filter]'))) {
+    openUserFilter.value = null
   }
   if (e.target instanceof Element && !e.target.closest('[data-dictionary-filter-root="true"]')) {
     closeDictionaryDropdowns()
@@ -461,7 +468,7 @@ function onDocClick(e: MouseEvent) {
 }
 
 watch(selectedStatusIds, () => emitFilters(), { deep: true })
-watch(selectedAssigneeIds, () => emitFilters(), { deep: true })
+watch([selectedAssigneeIds, selectedCreatorIds], () => emitFilters(), { deep: true })
 watch(showSubtasks, () => emitFilters())
 watch(() => props.showCreatedDateFilter, () => emitFilters())
 watch(() => props.active, (active) => {
@@ -527,13 +534,13 @@ onBeforeUnmount(() => {
 .dropdown-menu--tall {
   @apply max-h-72;
 }
-.dropdown-menu--assignee {
+.dropdown-menu--user {
   @apply py-0 overflow-hidden flex flex-col;
 }
 .dropdown-menu--dictionary {
   @apply py-0 overflow-hidden flex flex-col;
 }
-.assignee-dropdown-list {
+.user-dropdown-list {
   @apply flex-1 min-h-0 overflow-y-auto;
 }
 .dictionary-dropdown-list {

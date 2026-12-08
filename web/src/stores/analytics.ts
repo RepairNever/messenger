@@ -359,7 +359,11 @@ export const useAnalyticsStore = defineStore('analytics', () => {
       }
     }
   }
-  async function submit(payload: Omit<InputRequest, 'client_operation_id'>, action: string): Promise<boolean> {
+  async function submit(
+    payload: Omit<InputRequest, 'client_operation_id'>,
+    action: string,
+    submittedDraft?: string,
+  ): Promise<boolean> {
     const t = active.value,
       id = t?.sessionId,
       started = epoch
@@ -381,7 +385,7 @@ export const useAnalyticsStore = defineStore('analytics', () => {
         if (!current()) return false
         delete t.retries[key]
         mergeEntries(conversation(id), [receipt.entry])
-        if (action === 'send' && t.draft === payload.body) t.draft = ''
+        if (submittedDraft !== undefined && t.draft === submittedDraft) t.draft = ''
         await refresh(id)
         return true
       } catch (failure) {
@@ -406,13 +410,18 @@ export const useAnalyticsStore = defineStore('analytics', () => {
   }
   function send(body: string) {
     if (!body.trim()) return Promise.resolve(false)
-    return submit({ kind: 'message', body }, 'send')
+    return submit({ kind: 'message', body }, 'send', body)
+  }
+  function sendCommand(command: string, action: string) {
+    const draft = active.value?.draft ?? ''
+    const body = draft.trim() ? `${command}\n${draft}` : command
+    return submit({ kind: 'message', body }, action, draft)
   }
   function propose() {
-    return submit({ kind: 'message', body: '/openspec-propose' }, 'propose')
+    return sendCommand('/openspec-propose', 'propose')
   }
   function updateChange() {
-    return submit({ kind: 'message', body: '/openspec-update-change' }, 'update')
+    return sendCommand('/openspec-update-change', 'update')
   }
   function answer(questionId: string, revision: string, answers: string[][]) {
     return submit({

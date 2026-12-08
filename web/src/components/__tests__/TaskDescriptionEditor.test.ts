@@ -180,6 +180,142 @@ describe('TaskDescriptionEditor', () => {
     expect(String(latest)).toMatch(/\[Spec\.pdf\].*!\[Photo\.png\]/s)
   })
 
+  const documentFiles = [new File(['pdf'], 'Spec.pdf', { type: 'application/pdf' }), new File(['img'], 'Photo.png', { type: 'image/png' })]
+  const documentUploads = {
+    attachments: [
+      { id: 'pdf-1', file_name: 'Spec.pdf', mime_type: 'application/pdf' },
+      { id: 'img-1', file_name: 'Photo.png', mime_type: 'image/png' },
+    ],
+    errors: [],
+  }
+
+  async function chooseDocumentFiles(wrapper: ReturnType<typeof mount>, files = documentFiles) {
+    await wrapper.get('[data-testid="description-attach-files"]').trigger('click')
+    const input = wrapper.get('[data-testid="description-attachment-input"]')
+    Object.defineProperty(input.element, 'files', { configurable: true, value: files })
+    await input.trigger('change')
+  }
+
+  it.each(['rendered', 'markdown'] as const)('uploads selected document files in the %s tab and persists their links across remounts', async (tab) => {
+    vi.mocked(uploadOwnedAttachments).mockResolvedValue(documentUploads)
+    const wrapper = mount(TaskDescriptionEditor, {
+      props: { modelValue: 'Before', ownerKind: 'document', ownerId: 'doc-1', showAttachmentPicker: true, autoLinkUrls: true, defaultTab: tab },
+      attachTo: document.body,
+    })
+    await waitForRenderedEditor(wrapper)
+    if (tab === 'rendered') {
+      wrapper.getComponent(TaskDescriptionRichEditor).vm.editor?.commands.setTextSelection(7)
+    } else {
+      ;(wrapper.get('textarea').element as HTMLTextAreaElement).setSelectionRange(6, 6)
+    }
+    await chooseDocumentFiles(wrapper)
+    await flushPromises()
+    expect(uploadOwnedAttachments).toHaveBeenCalledWith('document', 'doc-1', documentFiles)
+    const updates = wrapper.emitted('update:modelValue')!
+    const saved = updates[updates.length - 1][0] as string
+    expect(saved).toContain('[Spec.pdf](msgnr-attachment://document/doc-1/pdf-1)')
+    expect(saved).toContain('![Photo.png](msgnr-attachment://document/doc-1/img-1)')
+    expect(saved.indexOf('Before')).toBeLessThan(saved.indexOf('Spec.pdf'))
+    expect((wrapper.get('input[type="file"]').element as HTMLInputElement).value).toBe('')
+    wrapper.unmount()
+    const restored = mount(TaskDescriptionEditor, {
+      props: { modelValue: saved, ownerKind: 'document', ownerId: 'doc-1', autoLinkUrls: true },
+      attachTo: document.body,
+    })
+    await waitForRenderedEditor(restored)
+    expect(restored.get('.ProseMirror a').attributes('href')).toBe('msgnr-attachment://document/doc-1/pdf-1')
+    expect(fetchOwnedAttachmentBlob).toHaveBeenCalledWith('document', 'doc-1', 'img-1')
+    restored.unmount()
+  })
+
+  it('preserves Markdown edits and the original position during a delayed upload', async () => {
+    let resolve!: (value: typeof documentUploads) => void
+    vi.mocked(uploadOwnedAttachments).mockReturnValueOnce(new Promise(done => { resolve = done }))
+    const wrapper = mount(TaskDescriptionEditor, {
+      props: { modelValue: 'Before after', defaultTab: 'markdown', ownerKind: 'document', ownerId: 'doc-1', showAttachmentPicker: true },
+      attachTo: document.body,
+    })
+    const input = wrapper.get('textarea')
+    ;(input.element as HTMLTextAreaElement).setSelectionRange(6, 6)
+    await chooseDocumentFiles(wrapper)
+    expect(wrapper.get('[data-testid="description-attach-files"]').text()).toBe('Uploading...')
+    expect(wrapper.get('[data-testid="task-description-tab-rendered"]').attributes('disabled')).toBeDefined()
+    await input.setValue('New Before after')
+    ;(input.element as HTMLTextAreaElement).setSelectionRange(0, 0)
+    resolve(documentUploads)
+    await flushPromises()
+    expect((input.element as HTMLTextAreaElement).value).toMatch(/^New Before\n\n\[Spec.pdf\].*!\[Photo.png\].*\n\n after$/s)
+    expect(wrapper.get('[data-testid="description-attach-files"]').attributes('disabled')).toBeUndefined()
+    wrapper.unmount()
+  })
+
+  it('preserves successful files, displays server errors, and allows retrying the same selection', async () => {
+    vi.mocked(uploadOwnedAttachments).mockResolvedValueOnce({
+      attachments: [documentUploads.attachments[0]],
+      errors: [{ file_name: 'Photo.png', message: 'File exceeds maximum allowed size' }],
+    }).mockResolvedValueOnce(documentUploads)
+    const wrapper = mount(TaskDescriptionEditor, {
+      props: { modelValue: '', defaultTab: 'markdown', ownerKind: 'document', ownerId: 'doc-1', showAttachmentPicker: true },
+    })
+    await chooseDocumentFiles(wrapper)
+    await flushPromises()
+    expect(wrapper.get('[role="status"]').text()).toContain('Photo.png: File exceeds maximum allowed size')
+    expect((wrapper.get('textarea').element as HTMLTextAreaElement).value).toContain('pdf-1')
+    await chooseDocumentFiles(wrapper)
+    await flushPromises()
+    expect(uploadOwnedAttachments).toHaveBeenCalledTimes(2)
+    expect(wrapper.find('[role="status"]').exists()).toBe(false)
+    wrapper.unmount()
+  })
+
+  it('ignores picker cancellation and disables upload while initial synchronization is pending', async () => {
+    const wrapper = mount(TaskDescriptionEditor, {
+      props: { modelValue: '', defaultTab: 'markdown', ownerKind: 'document', ownerId: 'doc-1', showAttachmentPicker: true, waitingForInitialSync: true },
+    })
+    expect(wrapper.get('[data-testid="description-attach-files"]').attributes('disabled')).toBeDefined()
+    await wrapper.setProps({ waitingForInitialSync: false })
+    await wrapper.get('[data-testid="description-attach-files"]').trigger('click')
+    await wrapper.get('input[type="file"]').trigger('cancel')
+    expect(uploadOwnedAttachments).not.toHaveBeenCalled()
+    await wrapper.setProps({ editable: false })
+    expect(wrapper.find('[data-testid="description-attach-files"]').exists()).toBe(false)
+    wrapper.unmount()
+  })
+
+  it('discards late document uploads and errors after switching owners', async () => {
+    let resolve!: (value: typeof documentUploads) => void
+    vi.mocked(uploadOwnedAttachments).mockReturnValueOnce(new Promise(done => { resolve = done }))
+    const wrapper = mount(TaskDescriptionEditor, {
+      props: { modelValue: 'Original', defaultTab: 'markdown', ownerKind: 'document', ownerId: 'doc-1', showAttachmentPicker: true },
+    })
+    await chooseDocumentFiles(wrapper)
+    await wrapper.setProps({ modelValue: 'Another document', ownerId: 'doc-2' })
+    resolve(documentUploads)
+    await flushPromises()
+    expect((wrapper.get('textarea').element as HTMLTextAreaElement).value).toBe('Another document')
+    expect(wrapper.find('[role="status"]').exists()).toBe(false)
+    expect(wrapper.emitted('update:modelValue')?.flat().join('') ?? '').not.toContain('msgnr-attachment')
+    wrapper.unmount()
+  })
+
+  it('does not overwrite peer edits when Markdown becomes unavailable during an upload', async () => {
+    let resolve!: (value: typeof documentUploads) => void
+    vi.mocked(uploadOwnedAttachments).mockReturnValueOnce(new Promise(done => { resolve = done }))
+    const collabDoc = new Y.Doc()
+    const wrapper = mount(TaskDescriptionEditor, {
+      props: { modelValue: 'Original', defaultTab: 'markdown', ownerKind: 'document', ownerId: 'doc-1', showAttachmentPicker: true, collabDoc },
+      global: { stubs: { TaskDescriptionRichEditor: true } },
+    })
+    await chooseDocumentFiles(wrapper)
+    await wrapper.setProps({ modelValue: 'Peer edit', collabHasRemotePeers: true })
+    resolve(documentUploads)
+    await flushPromises()
+    expect(wrapper.get('[role="status"]').text()).toContain('editing mode changed')
+    expect((wrapper.get('textarea').element as HTMLTextAreaElement).value).toBe('Peer edit')
+    wrapper.unmount()
+    collabDoc.destroy()
+  })
+
   it('uploads one grouped selection and preserves the server result order', async () => {
     vi.mocked(uploadOwnedAttachments).mockResolvedValue({
       attachments: [
@@ -371,6 +507,20 @@ describe('TaskDescriptionEditor', () => {
     expect(wrapper.get('[data-testid="task-description-editor-content"] .ProseMirror').text()).toContain('## Edited')
     expect(wrapper.get('[data-testid="task-description-editor-content"] .ProseMirror').text()).toContain('Body')
     expect(collabDoc.getXmlFragment('task_description').length).toBeGreaterThan(0)
+  })
+
+  it('accepts source edits once the initial shared description has loaded', async () => {
+    const wrapper = mount(TaskDescriptionEditor, {
+      props: { modelValue: 'Cached draft', waitingForInitialSync: true },
+      global: { stubs: { TaskDescriptionRichEditor: true } },
+    })
+    const tab = wrapper.get('[data-testid="task-description-tab-markdown"]')
+    expect(tab.attributes('disabled')).toBeDefined()
+    await wrapper.setProps({ modelValue: 'Saved draft', waitingForInitialSync: false })
+    await tab.trigger('click')
+    await wrapper.get('textarea').setValue('Saved draft!')
+    expect(wrapper.emitted('update:modelValue')).toContainEqual(['Saved draft!'])
+    wrapper.unmount()
   })
 
   it('disables markdown editing while remote collaborators are active', async () => {

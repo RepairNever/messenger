@@ -44,6 +44,7 @@ type botHandler func(w http.ResponseWriter, r *http.Request, p auth.Principal)
 // (Go 1.25 ServeMux picks the longest match), so registration order carries
 // no weight; the comment order mirrors the route table in BOT_API.md.
 func (h *Handler) RegisterRoutes(mux *http.ServeMux) {
+	mux.HandleFunc("/api/bot/v1/coder/", h.requireAuth(h.coder))
 	mux.HandleFunc("/api/bot/v1/analytics/pool/", h.requireAuth(h.analyticsPool))
 	mux.HandleFunc("/api/bot/v1/features", h.requireAuth(h.analyticsRouter))
 	mux.HandleFunc("/api/bot/v1/analytics/sessions", h.requireAuth(h.analyticsRouter))

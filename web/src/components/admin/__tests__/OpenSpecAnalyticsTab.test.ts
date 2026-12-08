@@ -66,6 +66,16 @@ async function refresh() {
 }
 
 describe('OpenSpec Analytics operations', () => {
+  it('links Coder owners to Coder and keeps analysis controls scoped to Analytic', async () => {
+    Object.assign(snapshot.pool!.slots[0]!, { stage: 'coder', task_public_id: 'DEV-12' })
+    snapshot.pool!.queue = [{ analysis_id: 'coder-queued', stage: 'coder', task_public_id: 'DEV-14', enqueued_at: null, reason: 'no_capacity' }]
+    const w = await render()
+    const slot = w.get('[aria-label="Slot A"]')
+    expect(slot.text()).toContain('Coder')
+    expect(slot.get('a').attributes('href')).toBe('/tasks/dev-12#coder')
+    expect(slot.text()).not.toMatch(/Stop analysis|Reset analytics/)
+    expect(w.get('[aria-label="Queue"] a').attributes('href')).toBe('/tasks/dev-14#coder')
+  })
   it('renders never-used capacity and ordered affinity with the confirmed timing and task identity', async () => {
     snapshot.analyses.push({ ...analysis, analysis_id: 'queued1', task_key: 'TSK-2', caption: 'Return to A' },
       { ...analysis, analysis_id: 'queued2', task_key: 'TSK-3', caption: 'New task' })

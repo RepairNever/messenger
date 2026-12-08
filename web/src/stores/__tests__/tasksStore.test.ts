@@ -2,6 +2,8 @@ import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { createPinia, setActivePinia } from 'pinia'
 import { useTasksStore } from '@/stores/tasks'
 import {
+  tasksListGrouped,
+  tasksListStatusPortion,
   tasksListTasks,
   tasksListStatuses,
   tasksListTemplates,
@@ -97,8 +99,9 @@ describe('tasksStore.updateTaskDescription', () => {
 
     vi.mocked(tasksUpdateTaskDescription).mockResolvedValueOnce(makeTask('task-1', 'new markdown'))
 
-    await store.updateTaskDescription('task-1', 'new markdown')
+    await store.updateTaskDescription('task-1', 'new markdown', { baseDescription: 'old' })
 
+    expect(tasksUpdateTaskDescription).toHaveBeenCalledWith('task-1', { description: 'new markdown', base_description: 'old' })
     expect(store.selectedTask?.id).toBe('task-1')
     expect(store.selectedTask?.description).toBe('new markdown')
   })
@@ -261,5 +264,28 @@ describe('tasksStore.loadTaskList', () => {
     await store.loadTaskList()
 
     expect(store.taskList.map(task => task.id)).toEqual(['grouped-1', 'grouped-2'])
+  })
+
+  it('keeps creator filters when requesting more tasks in a status group', async () => {
+    const store = useTasksStore()
+    const status = { id: 'status-1', code: 'todo', name: 'Todo', sort_order: 1 }
+    const item = {
+      ...makeListItem('task-1'),
+      description_preview: '',
+      created_by: { id: 'u-1', display_name: 'Ada', avatar_url: '' },
+    }
+    vi.mocked(tasksListGrouped).mockResolvedValueOnce({
+      status_order: [status.id],
+      groups_by_status: { [status.id]: { status, total: 2, items: [item] } },
+      grand_total: 2,
+      limit: 1,
+    })
+
+    const filters = { creator_ids: ['u-1', 'u-2'] }
+    await store.loadGroupedTaskList(filters, 1)
+    await store.loadMoreGroupedStatus(status.id)
+
+    expect(tasksListGrouped).toHaveBeenCalledWith(expect.objectContaining(filters), 1)
+    expect(tasksListStatusPortion).toHaveBeenCalledWith(status.id, expect.objectContaining(filters), 1, 1)
   })
 })

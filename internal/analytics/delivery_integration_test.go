@@ -15,7 +15,12 @@ import (
 
 func analyticsClaim(t *testing.T, e *testEnvironment) (uuid.UUID, LeaseResponse, string) {
 	t.Helper()
-	s, err := e.svc.Start(context.Background(), e.task(t, nil), e.actor, uuid.NewString())
+	return analyticsClaimForTask(t, e, e.task(t, nil), e.actor)
+}
+
+func analyticsClaimForTask(t *testing.T, e *testEnvironment, task, starter uuid.UUID) (uuid.UUID, LeaseResponse, string) {
+	t.Helper()
+	s, err := e.svc.Start(t.Context(), task, starter, uuid.NewString())
 	require.NoError(t, err)
 	id := mustID(t, s.ID)
 	claim, err := e.svc.Claim(context.Background(), id, e.bot, ClaimRequest{WorkerID: "worker", ClaimID: uuid.NewString()})

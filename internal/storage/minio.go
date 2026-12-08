@@ -2,6 +2,7 @@ package storage
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"io"
 
@@ -10,6 +11,12 @@ import (
 
 	"msgnr/internal/config"
 )
+
+// IsInvalidObjectName reports whether MinIO rejected the object key.
+func IsInvalidObjectName(err error) bool {
+	var response minio.ErrorResponse
+	return errors.As(err, &response) && response.Code == minio.XMinioInvalidObjectName
+}
 
 // MinioClient wraps the minio-go client and implements the Storage interface.
 type MinioClient struct {

@@ -81,6 +81,9 @@ func (s *Service) markReset(ctx context.Context, tx pgx.Tx, queries *q.Queries, 
 // Keep the task lock through receipt scrubbing and deletion so a racing Start
 // cannot save a receipt with the retiring session's task snapshot.
 func (s *Service) CompleteReset(ctx context.Context, sessionID, bot uuid.UUID, lease string) (ResetReceipt, error) {
+	if err := s.deleteReports(ctx, sessionID, bot, lease); err != nil {
+		return ResetReceipt{}, err
+	}
 	tx, err := events.BeginTx(ctx, s.pool)
 	if err != nil {
 		return ResetReceipt{}, err

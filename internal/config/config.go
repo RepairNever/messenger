@@ -65,7 +65,8 @@ type Config struct {
 	TaskDescriptionHistoryLimit  int `mapstructure:"TASK_DESCRIPTION_HISTORY_LIMIT"`
 	DocumentHistoryLimit         int `mapstructure:"DOCUMENT_HISTORY_LIMIT"`
 
-	DayoffsEnabled bool `mapstructure:"DAYOFFS_ENABLED"`
+	UserCalendarsEnabled bool `mapstructure:"USER_CALENDARS_ENABLED"`
+	DayoffsEnabled       bool `mapstructure:"DAYOFFS_ENABLED"`
 
 	// Minio / Object Storage
 	MinioEndpoint       string `mapstructure:"MINIO_ENDPOINT"`
@@ -154,6 +155,7 @@ func Load() (*Config, error) {
 	viper.SetDefault("TASK_GROUP_PORTION_MAX_LIMIT", 200)
 	viper.SetDefault("TASK_DESCRIPTION_HISTORY_LIMIT", 20)
 	viper.SetDefault("DOCUMENT_HISTORY_LIMIT", 25)
+	viper.SetDefault("USER_CALENDARS_ENABLED", false)
 	viper.SetDefault("DAYOFFS_ENABLED", false)
 
 	viper.SetDefault("MINIO_ENDPOINT", "localhost:9000")

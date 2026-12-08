@@ -10,6 +10,8 @@ import {
   type TableRect,
 } from '@tiptap/pm/tables'
 import type { EditorView, ViewMutationRecord } from '@tiptap/pm/view'
+import { activeTableRowTarget, closeTableRowMenu, createTaskTableRowActionsPlugin, type TableRowTarget } from './taskTableRowActions'
+import { TaskTableRowMenu } from './taskTableRowMenu'
 
 export const TASK_TABLE_CELL_MIN_WIDTH = 48
 export const RESIZE_HIT_WIDTH_PX = 12
@@ -153,6 +155,7 @@ export function markTableBoundary(
 }
 
 export class TaskTableView extends TableView {
+  private readonly rowMenu: TaskTableRowMenu
   private readonly addColumnButton: HTMLButtonElement
   private readonly addRowButton: HTMLButtonElement
   private readonly columnActionsButton: HTMLButtonElement
@@ -214,6 +217,11 @@ export class TaskTableView extends TableView {
     )
     this.syncEditableState()
 
+    this.rowMenu = new TaskTableRowMenu({
+      view, wrapper: this.dom, table: this.table, getTablePos,
+      beforeOpen: () => this.closeColumnMenu(true),
+    })
+
     this.addColumnButton.addEventListener('click', this.handleAddColumn)
     this.addRowButton.addEventListener('click', this.handleAddRow)
     this.columnActionsButton.addEventListener('click', this.handleColumnActionsToggle)
@@ -237,6 +245,15 @@ export class TaskTableView extends TableView {
     return true
   }
 
+  syncRowActions(): void {
+    this.syncEditableState()
+    this.rowMenu.sync()
+  }
+
+  openRowActions(target: TableRowTarget): boolean {
+    return target.tablePos === this.getTablePos() && this.rowMenu.open(target)
+  }
+
   ignoreMutation(mutation: ViewMutationRecord): boolean {
     if (
       mutation.type === 'attributes'
@@ -247,6 +264,11 @@ export class TaskTableView extends TableView {
       return true
     }
     return super.ignoreMutation(mutation)
+  }
+
+  stopEvent(event: Event): boolean {
+    // Native control activation must not run the editor's Enter/Space keymaps.
+    return this.isTableControl(event.target)
   }
 
   private createControl(kind: 'column' | 'row', label: string, testId: string): HTMLButtonElement {
@@ -289,7 +311,7 @@ export class TaskTableView extends TableView {
 
   private isTableControl(target: EventTarget | null): boolean {
     const element = target instanceof Element ? target : null
-    return Boolean(element?.closest('.task-table-add, .task-table-column-actions, .task-table-column-menu'))
+    return Boolean(element?.closest('.task-table-add, .task-table-column-actions, .task-table-column-menu, .task-table-row-actions'))
   }
 
   private getHeaderCell(column: number | null): HTMLTableCellElement | null {
@@ -363,6 +385,7 @@ export class TaskTableView extends TableView {
     event.stopPropagation()
     this.syncEditableState()
     if (this.columnActionsButton.disabled || this.columnMenuColumn === null) return
+    closeTableRowMenu(this.view)
     this.columnMenuOpen = !this.columnMenuOpen
     this.columnDeleteMenu.hidden = !this.columnMenuOpen
     this.columnActionsButton.setAttribute('aria-expanded', String(this.columnMenuOpen))
@@ -428,6 +451,7 @@ export class TaskTableView extends TableView {
 
   private handleMouseDown = (event: MouseEvent): void => {
     if (this.isTableControl(event.target)) {
+      if (event.target instanceof Element && event.target.closest('.task-table-row-actions')) event.preventDefault()
       event.stopPropagation()
       return
     }
@@ -671,6 +695,7 @@ export class TaskTableView extends TableView {
   }
 
   destroy(): void {
+    this.rowMenu.destroy()
     this.finishResize()
     this.addColumnButton.removeEventListener('click', this.handleAddColumn)
     this.addRowButton.removeEventListener('click', this.handleAddRow)
@@ -695,11 +720,28 @@ export const TaskTableNodeViewExtension = Extension.create({
   priority: 1_000,
 
   addProseMirrorPlugins() {
+    const tables = new Set<TaskTableView>()
     return [
+      createTaskTableRowActionsPlugin(() => { for (const table of tables) table.syncRowActions() }),
       new Plugin({
         props: {
           nodeViews: {
-            table: (node, view, getPos) => new TaskTableView(node, TASK_TABLE_CELL_MIN_WIDTH, view, getPos),
+            table: (node, view, getPos) => {
+              const table = new TaskTableView(node, TASK_TABLE_CELL_MIN_WIDTH, view, getPos)
+              tables.add(table)
+              const destroy = table.destroy.bind(table)
+              table.destroy = () => { tables.delete(table); destroy() }
+              return table
+            },
+          },
+          handleKeyDown(view, event) {
+            if (event.key !== 'ContextMenu' && !(event.key === 'F10' && event.shiftKey)) return false
+            const target = activeTableRowTarget(view.state)
+            if (!view.editable || !target) return false
+            for (const table of tables) {
+              if (table.openRowActions(target)) { event.preventDefault(); return true }
+            }
+            return false
           },
         },
       }),

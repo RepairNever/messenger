@@ -125,6 +125,24 @@ it('shows safe Markdown, status and confirmed result while cancellation is reque
   expect(update.attributes('disabled')).toBeDefined()
 })
 
+it('shows the original failure and verifies only the incident with a matching publication', async () => {
+  state.enabled = true
+  state.session = { id: 's', phase: 'failed' }
+  state.entries = [{ id: 'incident', session_id: 's', kind: 'error', input_id: 'update', body: 'git push failed on master', data: {
+    code: 'publication_recovery', diagnostic: { preview: 'exit 128', sha256: 'digest', size: 100 },
+  } }]
+  const w = mount(TaskAnalytic, { props: { taskId: 'A' } })
+  expect(w.text()).toContain('git push failed on master')
+  expect(w.get('summary').text()).toBe('Technical details')
+  state.entries.push({ id: 'other', kind: 'result', input_id: 'other', data: { commit_sha: 'other-commit' } })
+  await flushPromises()
+  expect(w.text()).not.toContain('Verified on master')
+  state.entries.push({ id: 'published', kind: 'result', input_id: 'update', data: { commit_sha: 'abcd12345678abcd' } })
+  await flushPromises()
+  expect(w.text()).toContain('Verified on master · abcd12345678')
+  w.unmount()
+})
+
 it('links each published file to its contents at the recorded GitLab commit', async () => {
   state.enabled = true
   state.session = { id: 's', phase: 'completed' }

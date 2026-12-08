@@ -1,4 +1,4 @@
-import { reactive } from 'vue'
+import { reactive, ref } from 'vue'
 import { flushPromises, mount } from '@vue/test-utils'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import DocumentCard from '@/components/documents/DocumentCard.vue'
@@ -58,6 +58,9 @@ const collabMock = {
   subscribeError: { value: null as string | null },
   serverMarkdown: { value: null as string | null },
   allowLocalDraftSeed: { value: true },
+  waitingForInitialSync: ref(false),
+  hasSyncedContent: ref(true),
+  hasRemotePeers: ref(false),
   restart: vi.fn(),
 }
 
@@ -102,7 +105,7 @@ function buildDocumentRow(overrides: Partial<NonNullable<typeof documentsStoreMo
 
 function editorStub() {
   return {
-    props: ['modelValue'],
+    props: ['modelValue', 'ownerKind', 'ownerId', 'showAttachmentPicker', 'autoLinkUrls', 'waitingForInitialSync', 'hasSyncedContent', 'collabHasRemotePeers'],
     emits: ['update:modelValue', 'blur'],
     template: `
       <textarea
@@ -135,6 +138,9 @@ describe('DocumentCard', () => {
     collabMock.subscribeError.value = null
     collabMock.serverMarkdown.value = null
     collabMock.allowLocalDraftSeed.value = true
+    collabMock.waitingForInitialSync.value = false
+    collabMock.hasSyncedContent.value = true
+    collabMock.hasRemotePeers.value = false
 
     documentsStoreMock.selectedDocument = buildDocumentRow()
     documentsStoreMock.updateDocument.mockImplementation(async (id: string, payload: Record<string, unknown>) => {
@@ -297,21 +303,42 @@ describe('DocumentCard', () => {
     })
     await flushPromises()
 
-    await wrapper.get('[data-testid="document-content-stub"]').setValue('## Draft body')
+    const content = '[Spec.pdf](msgnr-attachment://document/doc-3/pdf-1)\n\n[https://example.com](https://example.com)'
+    await wrapper.get('[data-testid="document-content-stub"]').setValue(content)
     await vi.advanceTimersByTimeAsync(850)
     await flushPromises()
 
     expect(documentsStoreMock.updateDocumentContent).toHaveBeenCalledWith('doc-3', {
-      content_markdown: '## Draft body',
+      content_markdown: content,
     })
     expect(documentsStoreMock.updateDocument).not.toHaveBeenCalled()
+    wrapper.unmount()
+  })
+
+  it('enables file selection and URL links while forwarding document readiness and peer state', async () => {
+    collabMock.waitingForInitialSync.value = true
+    collabMock.hasSyncedContent.value = false
+    const stub = editorStub()
+    const wrapper = mount(DocumentCard, { global: { stubs: { UserAvatar: true, Teleport: true, TaskDescriptionEditor: stub } } })
+    await flushPromises()
+    expect(wrapper.getComponent(stub).props()).toMatchObject({
+      ownerKind: 'document', ownerId: 'doc-3', showAttachmentPicker: '', autoLinkUrls: '',
+      waitingForInitialSync: true, hasSyncedContent: false, collabHasRemotePeers: false,
+    })
+    collabMock.waitingForInitialSync.value = false
+    collabMock.hasSyncedContent.value = true
+    collabMock.hasRemotePeers.value = true
+    await flushPromises()
+    expect(wrapper.getComponent(stub).props()).toMatchObject({ waitingForInitialSync: false, hasSyncedContent: true, collabHasRemotePeers: true })
+    wrapper.unmount()
   })
 
   it('restores history through the content-only endpoint and preserves the current title', async () => {
+    const historicalContent = '## Historical\n\n[Spec.pdf](msgnr-attachment://document/doc-3/pdf-1)\n\n[Website](https://example.com)'
     documentsStoreMock.loadDocumentHistory.mockResolvedValueOnce([
       {
         title: 'Older title',
-        content_markdown: '## Historical',
+        content_markdown: historicalContent,
         edited_by: 'u-2',
         created_at: '2026-03-09T10:00:00Z',
         editor: {
@@ -344,10 +371,12 @@ describe('DocumentCard', () => {
     await flushPromises()
 
     expect(documentsStoreMock.updateDocumentContent).toHaveBeenCalledWith('doc-3', {
-      content_markdown: '## Historical',
+      content_markdown: historicalContent,
       force_snapshot: true,
     })
     expect(documentsStoreMock.updateDocument).not.toHaveBeenCalledWith('doc-3', expect.objectContaining({ title: 'Older title' }))
     expect(collabMock.restart).toHaveBeenCalled()
+    expect((wrapper.get('[data-testid="document-content-stub"]').element as HTMLTextAreaElement).value).toBe(historicalContent)
+    wrapper.unmount()
   })
 })

@@ -21,6 +21,7 @@ import (
 	"msgnr/internal/features"
 	q "msgnr/internal/gen/analyticsqueries"
 	packetspb "msgnr/internal/gen/proto"
+	"msgnr/internal/storage"
 )
 
 const WorkspaceResetRequiredCode = "workspace_reset_required"
@@ -52,11 +53,13 @@ func questionConflict(row q.AnalyticsQuestion) error {
 }
 
 type Service struct {
-	pool   *pgxpool.Pool
-	q      *q.Queries
-	cfg    *config.Config
-	log    *zap.Logger
-	events *events.Store
+	reportStore  storage.Storage
+	coderWatches coderWatches
+	pool         *pgxpool.Pool
+	q            *q.Queries
+	cfg          *config.Config
+	log          *zap.Logger
+	events       *events.Store
 }
 
 func NewService(pool *pgxpool.Pool, cfg *config.Config, log *zap.Logger) *Service {

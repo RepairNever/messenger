@@ -61,6 +61,13 @@ func (e *TaskTitleConflictError) Unwrap() error {
 	return ErrConflict
 }
 
+type TaskDescriptionConflictError struct {
+	LatestDescription *string
+}
+
+func (e *TaskDescriptionConflictError) Error() string { return "the saved description has changed" }
+func (e *TaskDescriptionConflictError) Unwrap() error { return ErrConflict }
+
 const prefixMaxLen = 32
 const maxCommentAttachments = 10
 const defaultTaskDescriptionHistoryLimit = 20
@@ -70,6 +77,7 @@ const taskDescriptionHistoryDebounce = 10 * time.Second
 var (
 	rePrefixValid             = regexp.MustCompile(`^[A-Z]+$`)
 	reFieldCodeValid          = regexp.MustCompile(`^[a-z][a-z0-9_]*$`)
+	reTaskUserIDGroups        = regexp.MustCompile(`^([0-9a-fA-F]{4}-?){7}[0-9a-fA-F]{4}$`)
 	reTaskStagedAttachmentRef = regexp.MustCompile(`msgnr-staged-attachment://task/([^)\s]+)`)
 )
 
@@ -519,9 +527,10 @@ type UpdateTaskTitleParams struct {
 
 // UpdateTaskDescriptionParams carries inputs for a description-only task update.
 type UpdateTaskDescriptionParams struct {
-	Description   *string
-	ActorID       uuid.UUID
-	ForceSnapshot bool
+	Description     *string
+	BaseDescription *string
+	ActorID         uuid.UUID
+	ForceSnapshot   bool
 }
 
 // ---- Service ----
@@ -1587,8 +1596,11 @@ func normalizeTaskDescription(description *string) *string {
 	return &trimmed
 }
 
-func normalizeTaskDescriptionNullString(description *string) sql.NullString {
-	return nullString(normalizeTaskDescription(description))
+func comparableTaskDescription(description *string) string {
+	if description == nil {
+		return ""
+	}
+	return strings.ReplaceAll(strings.TrimSpace(*description), "\r\n", "\n")
 }
 
 type comparableFieldValue struct {
@@ -1604,15 +1616,44 @@ type comparableFieldValue struct {
 	EnumVersion      sql.NullInt32
 }
 
-func normalizeFieldValueInputForType(fieldType string, fv FieldValueInput) FieldValueInput {
-	switch fieldType {
-	case "users", "multi_enum":
-		trimmed := bytes.TrimSpace(fv.ValueJSON)
-		if len(trimmed) == 0 || bytes.Equal(trimmed, []byte("null")) {
+func normalizeFieldValueInputForType(fieldType string, fv FieldValueInput, emptyAsArray bool) (FieldValueInput, error) {
+	if fieldType != "users" && fieldType != "multi_enum" {
+		return fv, nil
+	}
+	trimmed := bytes.TrimSpace(fv.ValueJSON)
+	if len(trimmed) == 0 || bytes.Equal(trimmed, []byte("null")) {
+		if emptyAsArray {
 			fv.ValueJSON = json.RawMessage("[]")
 		}
+		return fv, nil
 	}
-	return fv
+	if fieldType == "users" {
+		var entries []*string
+		if err := json.Unmarshal(trimmed, &entries); err != nil {
+			return fv, fmt.Errorf("%w: field %s expects an array of strings", ErrBadRequest, fv.FieldDefinitionID)
+		}
+		for i, entry := range entries {
+			if entry == nil {
+				return fv, fmt.Errorf("%w: field %s value_json[%d] must be a string", ErrBadRequest, fv.FieldDefinitionID, i)
+			}
+		}
+	}
+	return fv, nil
+}
+
+func parseTaskUserID(raw string) (uuid.UUID, error) {
+	if strings.HasPrefix(strings.ToLower(raw), "urn:uuid:") {
+		return uuid.Parse(raw)
+	}
+	// Older clients also stored PostgreSQL UUID spellings with optional braces
+	// and hyphens at four-digit boundaries.
+	if strings.HasPrefix(raw, "{") && strings.HasSuffix(raw, "}") {
+		raw = raw[1 : len(raw)-1]
+	}
+	if !reTaskUserIDGroups.MatchString(raw) {
+		return uuid.Nil, errors.New("invalid UUID")
+	}
+	return uuid.Parse(strings.ReplaceAll(raw, "-", ""))
 }
 
 func comparableFieldValueFromInput(fv FieldValueInput) comparableFieldValue {
@@ -1662,7 +1703,7 @@ func comparableFieldValuesEqual(a, b comparableFieldValue) bool {
 		nullInt32Equal(a.EnumVersion, b.EnumVersion)
 }
 
-func taskFieldInputsEqual(existing []queries.TaskFieldValue, requested []FieldValueInput, fieldTypes map[uuid.UUID]string) bool {
+func taskFieldInputsEqual(existing []queries.TaskFieldValue, requested []FieldValueInput) bool {
 	if len(existing) != len(requested) {
 		return false
 	}
@@ -1672,28 +1713,9 @@ func taskFieldInputsEqual(existing []queries.TaskFieldValue, requested []FieldVa
 		existingByField[row.FieldDefinitionID] = row
 	}
 
-	requestedByField := make(map[uuid.UUID]FieldValueInput, len(requested))
 	for _, fv := range requested {
-		fieldType, ok := fieldTypes[fv.FieldDefinitionID]
-		if !ok {
-			return false
-		}
-		if _, seen := requestedByField[fv.FieldDefinitionID]; seen {
-			return false
-		}
-		requestedByField[fv.FieldDefinitionID] = normalizeFieldValueInputForType(fieldType, fv)
-	}
-
-	if len(existingByField) != len(requestedByField) {
-		return false
-	}
-
-	for fieldID, existingRow := range existingByField {
-		requestedValue, ok := requestedByField[fieldID]
-		if !ok {
-			return false
-		}
-		if !comparableFieldValuesEqual(comparableFieldValueFromStored(existingRow), comparableFieldValueFromInput(requestedValue)) {
+		row, ok := existingByField[fv.FieldDefinitionID]
+		if !ok || !comparableFieldValuesEqual(comparableFieldValueFromStored(row), comparableFieldValueFromInput(fv)) {
 			return false
 		}
 	}
@@ -1701,22 +1723,32 @@ func taskFieldInputsEqual(existing []queries.TaskFieldValue, requested []FieldVa
 	return true
 }
 
-func validateFieldValueDefinitions(defs []queries.TaskFieldDefinition, inputs []FieldValueInput) error {
-	known := make(map[uuid.UUID]struct{}, len(defs))
-	for _, def := range defs {
-		known[def.ID] = struct{}{}
+func prepareTaskFieldValues(defs []queries.TaskFieldDefinition, inputs []FieldValueInput, emptyAsArray bool) ([]FieldValueInput, error) {
+	if err := validateRequiredFields(defs, inputs); err != nil {
+		return nil, err
 	}
+	types := make(map[uuid.UUID]string, len(defs))
+	for _, def := range defs {
+		types[def.ID] = def.Type
+	}
+	values := make([]FieldValueInput, 0, len(inputs))
 	seen := make(map[uuid.UUID]struct{}, len(inputs))
 	for _, fv := range inputs {
-		if _, ok := known[fv.FieldDefinitionID]; !ok {
-			return fmt.Errorf("%w: unknown field %s", ErrBadRequest, fv.FieldDefinitionID)
+		fieldType, ok := types[fv.FieldDefinitionID]
+		if !ok {
+			return nil, fmt.Errorf("%w: unknown field %s", ErrBadRequest, fv.FieldDefinitionID)
 		}
 		if _, ok := seen[fv.FieldDefinitionID]; ok {
-			return fmt.Errorf("%w: duplicate field %s", ErrBadRequest, fv.FieldDefinitionID)
+			return nil, fmt.Errorf("%w: duplicate field %s", ErrBadRequest, fv.FieldDefinitionID)
 		}
 		seen[fv.FieldDefinitionID] = struct{}{}
+		value, err := normalizeFieldValueInputForType(fieldType, fv, emptyAsArray)
+		if err != nil {
+			return nil, err
+		}
+		values = append(values, value)
 	}
-	return nil
+	return values, nil
 }
 
 func singleFieldUpdateInput(fieldDefinitionID uuid.UUID, p UpdateTaskFieldValueParams) FieldValueInput {
@@ -2022,7 +2054,8 @@ func (s *Service) CreateTask(ctx context.Context, p CreateTaskParams) (TaskRespo
 	if err != nil {
 		return TaskResponse{}, fmt.Errorf("tasks: load field definitions: %w", err)
 	}
-	if err := validateRequiredFields(defs, p.FieldValues); err != nil {
+	p.FieldValues, err = prepareTaskFieldValues(defs, p.FieldValues, false)
+	if err != nil {
 		return TaskResponse{}, err
 	}
 	stagedAttachmentIDs, err := validateTaskStagedAttachmentRequest(p.Description, p.StagedAttachmentIDs)
@@ -2443,17 +2476,18 @@ func (s *Service) loadSubtaskAssignees(ctx context.Context, subtasks []queries.T
 			userIDsByTaskID[row.TaskID] = append(userIDsByTaskID[row.TaskID], userID)
 			userIDSet[userID] = struct{}{}
 		case "users":
-			var rawIDs []string
+			var rawIDs []json.RawMessage
 			if err := json.Unmarshal([]byte(row.ValueJSON), &rawIDs); err != nil {
-				return nil, fmt.Errorf("tasks: decode subtask assignee users: %w", err)
+				continue
 			}
-			for _, rawID := range rawIDs {
-				if strings.TrimSpace(rawID) == "" {
+			for _, entry := range rawIDs {
+				var rawID string
+				if err := json.Unmarshal(entry, &rawID); err != nil {
 					continue
 				}
-				userID, err := uuid.Parse(rawID)
+				userID, err := parseTaskUserID(rawID)
 				if err != nil {
-					return nil, fmt.Errorf("tasks: parse subtask assignee user id: %w", err)
+					continue
 				}
 				userIDsByTaskID[row.TaskID] = append(userIDsByTaskID[row.TaskID], userID)
 				userIDSet[userID] = struct{}{}
@@ -2540,60 +2574,59 @@ func (s *Service) UpdateTask(ctx context.Context, id uuid.UUID, p UpdateTaskPara
 		return TaskResponse{}, fmt.Errorf("%w: title is required", ErrBadRequest)
 	}
 
-	// Load the task to get its template_id for required-field validation.
-	// This also confirms the task exists before we open a transaction.
-	existing, err := s.q.TaskGet(ctx, id)
-	if err != nil {
-		return TaskResponse{}, mapNotFound(err, "task")
-	}
-
-	defs, err := s.q.TaskFieldDefinitionListActive(ctx, existing.TemplateID)
-	if err != nil {
-		return TaskResponse{}, fmt.Errorf("tasks: load field definitions: %w", err)
-	}
-	if err := validateRequiredFields(defs, p.FieldValues); err != nil {
-		return TaskResponse{}, err
-	}
-	if err := validateFieldValueDefinitions(defs, p.FieldValues); err != nil {
-		return TaskResponse{}, err
-	}
-	fieldTypes := make(map[uuid.UUID]string, len(defs))
-	fieldDefs := make(map[uuid.UUID]queries.TaskFieldDefinition, len(defs))
-	for _, def := range defs {
-		fieldTypes[def.ID] = def.Type
-		fieldDefs[def.ID] = def
-	}
-	for i, fv := range p.FieldValues {
-		p.FieldValues[i] = normalizeFieldValueInputForType(fieldTypes[fv.FieldDefinitionID], fv)
-	}
-
-	existingFieldValues, err := s.q.TaskFieldValueList(ctx, id)
-	if err != nil {
-		return TaskResponse{}, fmt.Errorf("tasks: list field values: %w", err)
-	}
-	if existing.Title == p.Title &&
-		nullStringsEqual(existing.Description, normalizeTaskDescriptionNullString(p.Description)) &&
-		existing.StatusID == p.StatusID &&
-		taskFieldInputsEqual(existingFieldValues, p.FieldValues, fieldTypes) {
-		return s.GetTask(ctx, id)
-	}
-	var beforeStatus, afterStatus any
-	if existing.StatusID != p.StatusID {
-		beforeStatus, err = s.taskHistoryStatusValue(ctx, existing.StatusID)
-		if err != nil {
-			return TaskResponse{}, err
-		}
-		afterStatus, err = s.taskHistoryStatusValue(ctx, p.StatusID)
-		if err != nil {
-			return TaskResponse{}, err
-		}
-	}
-
 	tx, err := s.pool.Begin(ctx)
 	if err != nil {
 		return TaskResponse{}, fmt.Errorf("tasks: begin update task tx: %w", err)
 	}
 	defer tx.Rollback(ctx) //nolint:errcheck
+
+	existing, err := lockTaskForUpdate(ctx, tx, id)
+	if err != nil {
+		return TaskResponse{}, err
+	}
+	defRows, err := tx.Query(ctx, `SELECT id, code, name, type, required FROM task_field_definition
+		WHERE template_id = $1 AND deleted_at IS NULL ORDER BY sort_order, code`, existing.TemplateID)
+	if err != nil {
+		return TaskResponse{}, fmt.Errorf("tasks: load field definitions: %w", err)
+	}
+	defs, err := pgx.CollectRows(defRows, pgx.RowToStructByNameLax[queries.TaskFieldDefinition])
+	if err != nil {
+		return TaskResponse{}, fmt.Errorf("tasks: read field definitions: %w", err)
+	}
+	p.FieldValues, err = prepareTaskFieldValues(defs, p.FieldValues, true)
+	if err != nil {
+		return TaskResponse{}, err
+	}
+
+	valueRows, err := tx.Query(ctx, `SELECT `+storedFieldValueColumns+` FROM task_field_value WHERE task_id = $1`, id)
+	if err != nil {
+		return TaskResponse{}, fmt.Errorf("tasks: list field values: %w", err)
+	}
+	existingFieldValues, err := pgx.CollectRows(valueRows, pgx.RowToStructByName[queries.TaskFieldValue])
+	if err != nil {
+		return TaskResponse{}, fmt.Errorf("tasks: read field values: %w", err)
+	}
+	descriptionChanged := comparableTaskDescription(existing.Description) != comparableTaskDescription(p.Description)
+	if !descriptionChanged {
+		p.Description = existing.Description
+	}
+	if existing.Title == p.Title && !descriptionChanged && existing.StatusID == p.StatusID && taskFieldInputsEqual(existingFieldValues, p.FieldValues) {
+		if err := tx.Commit(ctx); err != nil {
+			return TaskResponse{}, fmt.Errorf("tasks: finish unchanged task update: %w", err)
+		}
+		return s.GetTask(ctx, id)
+	}
+	var beforeStatus, afterStatus any
+	if existing.StatusID != p.StatusID {
+		beforeStatus, err = taskHistoryStatusValue(ctx, tx, existing.StatusID)
+		if err != nil {
+			return TaskResponse{}, err
+		}
+		afterStatus, err = taskHistoryStatusValue(ctx, tx, p.StatusID)
+		if err != nil {
+			return TaskResponse{}, err
+		}
+	}
 
 	// Raw pgx tx query mirrors the sqlc TaskUpdate query. See CreateTask comment.
 	var taskRow TaskRow
@@ -2623,7 +2656,6 @@ func (s *Service) UpdateTask(ctx context.Context, id uuid.UUID, p UpdateTaskPara
 		return TaskResponse{}, fmt.Errorf("tasks: delete stale field values: %w", err)
 	}
 
-	beforeTask := mapTask(existing)
 	if existing.Title != taskRow.Title {
 		if err := recordTaskChangeInTx(
 			ctx, tx, taskRow.ID, p.ActorID,
@@ -2632,10 +2664,10 @@ func (s *Service) UpdateTask(ctx context.Context, id uuid.UUID, p UpdateTaskPara
 			return TaskResponse{}, err
 		}
 	}
-	if !nullStringsEqual(existing.Description, nullString(taskRow.Description)) {
+	if descriptionChanged {
 		if err := recordTaskDescriptionChangeInTx(
 			ctx, tx, taskRow.ID, p.ActorID,
-			beforeTask.Description, taskRow.Description,
+			existing.Description, taskRow.Description,
 		); err != nil {
 			return TaskResponse{}, err
 		}
@@ -2657,7 +2689,8 @@ func (s *Service) UpdateTask(ctx context.Context, id uuid.UUID, p UpdateTaskPara
 	for _, value := range updatedFieldValues {
 		afterFields[value.FieldDefinitionID] = value
 	}
-	for fieldID, def := range fieldDefs {
+	for _, def := range defs {
+		fieldID := def.ID
 		beforeValue, hadBefore := beforeFields[fieldID]
 		afterValue, hasAfter := afterFields[fieldID]
 		var beforePtr, afterPtr *FieldValueRow
@@ -2749,20 +2782,26 @@ func (s *Service) UpdateTaskTitle(ctx context.Context, id uuid.UUID, p UpdateTas
 func (s *Service) UpdateTaskDescription(ctx context.Context, id uuid.UUID, p UpdateTaskDescriptionParams) (TaskResponse, error) {
 	p.Description = normalizeTaskDescription(p.Description)
 
-	current, err := s.q.TaskGet(ctx, id)
-	if err != nil {
-		return TaskResponse{}, mapNotFound(err, "task")
-	}
-	if nullStringsEqual(current.Description, normalizeTaskDescriptionNullString(p.Description)) {
-		return s.GetTask(ctx, id)
-	}
-	beforeTask := mapTask(current)
-
 	tx, err := s.pool.Begin(ctx)
 	if err != nil {
 		return TaskResponse{}, fmt.Errorf("tasks: begin update task description tx: %w", err)
 	}
 	defer tx.Rollback(ctx) //nolint:errcheck
+
+	current, err := lockTaskForUpdate(ctx, tx, id)
+	if err != nil {
+		return TaskResponse{}, err
+	}
+	stored := comparableTaskDescription(current.Description)
+	if stored == comparableTaskDescription(p.Description) {
+		if err := tx.Commit(ctx); err != nil {
+			return TaskResponse{}, fmt.Errorf("tasks: finish unchanged description update: %w", err)
+		}
+		return s.GetTask(ctx, id)
+	}
+	if p.BaseDescription != nil && stored != comparableTaskDescription(p.BaseDescription) {
+		return TaskResponse{}, &TaskDescriptionConflictError{LatestDescription: current.Description}
+	}
 
 	taskRow, err := scanTask(tx.QueryRow(ctx,
 		`UPDATE task
@@ -2782,7 +2821,7 @@ func (s *Service) UpdateTaskDescription(ctx context.Context, id uuid.UUID, p Upd
 	}
 	if err := recordTaskDescriptionChangeInTx(
 		ctx, tx, taskRow.ID, p.ActorID,
-		beforeTask.Description, taskRow.Description,
+		current.Description, taskRow.Description,
 	); err != nil {
 		return TaskResponse{}, err
 	}
@@ -2988,8 +3027,8 @@ func recordTaskChangeInTx(
 	}
 	if _, err := tx.Exec(ctx,
 		`INSERT INTO task_change_history
-		    (task_id, actor_id, change_kind, field_key, field_name, field_type, before_value, after_value)
-		 VALUES ($1, $2, $3, $4, $5, $6, $7::jsonb, $8::jsonb)`,
+		    (task_id, actor_id, change_kind, field_key, field_name, field_type, before_value, after_value, created_at)
+		 VALUES ($1, $2, $3, $4, $5, $6, $7::jsonb, $8::jsonb, statement_timestamp())`,
 		taskID, actorID, changeKind, fieldKey, fieldName, fieldType,
 		string(beforeJSON), string(afterJSON),
 	); err != nil {
@@ -3006,33 +3045,40 @@ func recordTaskDescriptionChangeInTx(
 	ctx context.Context,
 	tx pgx.Tx,
 	taskID, actorID uuid.UUID,
-	before, after any,
+	before, after *string,
 ) error {
 	var (
 		latestID       uuid.UUID
 		latestForActor bool
+		original       *string
 	)
 	err := tx.QueryRow(ctx,
-		`SELECT id,
-		        actor_id = $2 AND created_at > now() - INTERVAL '10 seconds'
+		`SELECT id, before_value #>> '{}',
+		        actor_id = $2 AND created_at > statement_timestamp() - INTERVAL '10 seconds'
 		   FROM task_change_history
 		  WHERE task_id = $1 AND field_key = 'description'
 		  ORDER BY created_at DESC, id DESC
 		  LIMIT 1
 		  FOR UPDATE`,
 		taskID, actorID,
-	).Scan(&latestID, &latestForActor)
+	).Scan(&latestID, &original, &latestForActor)
 	if err != nil && !errors.Is(err, pgx.ErrNoRows) {
 		return fmt.Errorf("tasks: get pending description history: %w", err)
 	}
 	if err == nil && latestForActor {
+		if comparableTaskDescription(original) == comparableTaskDescription(after) {
+			if _, err := tx.Exec(ctx, `DELETE FROM task_change_history WHERE id = $1`, latestID); err != nil {
+				return fmt.Errorf("tasks: remove reverted description history: %w", err)
+			}
+			return nil
+		}
 		afterJSON, err := taskHistoryJSON(after)
 		if err != nil {
 			return err
 		}
 		if _, err := tx.Exec(ctx,
 			`UPDATE task_change_history
-			    SET after_value = $2::jsonb, created_at = now()
+			    SET after_value = $2::jsonb, created_at = statement_timestamp()
 			  WHERE id = $1`,
 			latestID, string(afterJSON),
 		); err != nil {
@@ -3097,14 +3143,17 @@ func taskHistoryValuesEqual(left, right any) bool {
 	return leftErr == nil && rightErr == nil && bytes.Equal(leftJSON, rightJSON)
 }
 
-func (s *Service) taskHistoryStatusValue(ctx context.Context, id uuid.UUID) (any, error) {
-	status, err := s.q.TaskStatusGet(ctx, id)
+func taskHistoryStatusValue(ctx context.Context, db interface {
+	QueryRow(context.Context, string, ...any) pgx.Row
+}, id uuid.UUID) (any, error) {
+	var name string
+	err := db.QueryRow(ctx, `SELECT name FROM task_status WHERE id = $1`, id).Scan(&name)
 	if err != nil {
 		return nil, mapNotFound(err, "status")
 	}
 	return map[string]string{
-		"id":   status.ID.String(),
-		"name": status.Name,
+		"id":   id.String(),
+		"name": name,
 	}, nil
 }
 
@@ -3208,11 +3257,11 @@ func (s *Service) UpdateTaskStatus(ctx context.Context, id uuid.UUID, p UpdateTa
 		resp, err := s.GetTask(ctx, id)
 		return resp, previousStatusID, err
 	}
-	beforeStatus, err := s.taskHistoryStatusValue(ctx, before.StatusID)
+	beforeStatus, err := taskHistoryStatusValue(ctx, s.pool, before.StatusID)
 	if err != nil {
 		return TaskResponse{}, uuid.UUID{}, err
 	}
-	afterStatus, err := s.taskHistoryStatusValue(ctx, p.StatusID)
+	afterStatus, err := taskHistoryStatusValue(ctx, s.pool, p.StatusID)
 	if err != nil {
 		return TaskResponse{}, uuid.UUID{}, err
 	}
@@ -3266,15 +3315,20 @@ func (s *Service) UpdateTaskFieldValue(
 	taskID, fieldDefinitionID uuid.UUID,
 	p UpdateTaskFieldValueParams,
 ) (FieldValueRow, error) {
-	task, err := s.q.TaskGet(ctx, taskID)
+	tx, err := s.pool.Begin(ctx)
 	if err != nil {
-		return FieldValueRow{}, mapNotFound(err, "task")
+		return FieldValueRow{}, fmt.Errorf("tasks: begin update task field tx: %w", err)
 	}
-
-	def, err := s.q.TaskFieldGet(ctx, queries.TaskFieldGetParams{
-		TemplateID: task.TemplateID,
-		ID:         fieldDefinitionID,
-	})
+	defer tx.Rollback(ctx) //nolint:errcheck
+	// Full-task updates lock the parent before its values. Use the same
+	// order so the comparison and history describe the previous committed edit.
+	task, err := lockTaskForUpdate(ctx, tx, taskID)
+	if err != nil {
+		return FieldValueRow{}, err
+	}
+	var def queries.TaskFieldDefinition
+	err = tx.QueryRow(ctx, `SELECT name, type FROM task_field_definition WHERE id = $1 AND template_id = $2`,
+		fieldDefinitionID, task.TemplateID).Scan(&def.Name, &def.Type)
 	if err != nil {
 		return FieldValueRow{}, mapNotFound(err, "field")
 	}
@@ -3282,33 +3336,20 @@ func (s *Service) UpdateTaskFieldValue(
 	if err := validateSingleFieldValueInput(def.Type, p); err != nil {
 		return FieldValueRow{}, err
 	}
-	p = normalizeSingleFieldValueInput(def.Type, p)
-	existingFieldValue, found, err := s.getTaskFieldValue(ctx, taskID, fieldDefinitionID)
+	input, err := normalizeFieldValueInputForType(def.Type, singleFieldUpdateInput(fieldDefinitionID, p), true)
 	if err != nil {
 		return FieldValueRow{}, err
 	}
-	incoming := comparableFieldValueFromInput(singleFieldUpdateInput(fieldDefinitionID, p))
+	existingFieldValue, found, err := getTaskFieldValueInTx(ctx, tx, taskID, fieldDefinitionID)
+	if err != nil {
+		return FieldValueRow{}, err
+	}
+	incoming := comparableFieldValueFromInput(input)
 	if found && comparableFieldValuesEqual(comparableFieldValueFromStored(existingFieldValue), incoming) {
 		return mapFieldValue(existingFieldValue), nil
 	}
 
-	tx, err := s.pool.Begin(ctx)
-	if err != nil {
-		return FieldValueRow{}, fmt.Errorf("tasks: begin update task field tx: %w", err)
-	}
-	defer tx.Rollback(ctx) //nolint:errcheck
-
-	fv, err := upsertOneFieldValue(ctx, tx, taskID, FieldValueInput{
-		FieldDefinitionID: fieldDefinitionID,
-		ValueText:         p.ValueText,
-		ValueNumber:       p.ValueNumber,
-		ValueUserID:       p.ValueUserID,
-		ValueDate:         p.ValueDate,
-		ValueDatetime:     p.ValueDatetime,
-		ValueJSON:         p.ValueJSON,
-		EnumDictionaryID:  p.EnumDictionaryID,
-		EnumVersion:       p.EnumVersion,
-	})
+	fv, err := upsertOneFieldValue(ctx, tx, taskID, input)
 	if err != nil {
 		return FieldValueRow{}, err
 	}
@@ -3377,12 +3418,6 @@ func validateSingleFieldValueInput(fieldType string, p UpdateTaskFieldValueParam
 		if hasText || hasNumber || hasUser || hasDate || hasDatetime || hasEnumMeta {
 			return fmt.Errorf("%w: invalid payload for users field", ErrBadRequest)
 		}
-		if len(p.ValueJSON) == 0 {
-			p.ValueJSON = json.RawMessage("[]")
-		}
-		if err := validateJSONArrayOfStrings(p.ValueJSON); err != nil {
-			return err
-		}
 	case "enum":
 		if hasNumber || hasUser || hasDate || hasDatetime || hasJSON {
 			return fmt.Errorf("%w: invalid payload for enum field", ErrBadRequest)
@@ -3402,16 +3437,6 @@ func validateSingleFieldValueInput(fieldType string, p UpdateTaskFieldValueParam
 	}
 
 	return nil
-}
-
-func normalizeSingleFieldValueInput(fieldType string, p UpdateTaskFieldValueParams) UpdateTaskFieldValueParams {
-	switch fieldType {
-	case "users", "multi_enum":
-		if len(bytes.TrimSpace(p.ValueJSON)) == 0 || bytes.Equal(bytes.TrimSpace(p.ValueJSON), []byte("null")) {
-			p.ValueJSON = json.RawMessage("[]")
-		}
-	}
-	return p
 }
 
 func validateJSONArrayOfStrings(raw json.RawMessage) error {
@@ -3435,6 +3460,14 @@ func validateJSONArrayOfStrings(raw json.RawMessage) error {
 const taskColumns = `id, public_id, template_id, discussion_channel_id, template_snapshot_prefix, sequence_number,
 	title, description, status_id, parent_task_id,
 	created_by, updated_by, created_at, updated_at`
+
+func lockTaskForUpdate(ctx context.Context, tx pgx.Tx, id uuid.UUID) (TaskRow, error) {
+	task, err := scanTask(tx.QueryRow(ctx, `SELECT `+taskColumns+` FROM task WHERE id = $1 FOR NO KEY UPDATE`, id))
+	if err != nil {
+		return TaskRow{}, mapNotFound(err, "task")
+	}
+	return task, nil
+}
 
 // validateRequiredFields checks that every required active field is present and
 // carries at least one non-nil value column. A FieldValueInput that references a
@@ -3532,14 +3565,13 @@ func upsertOneFieldValue(ctx context.Context, tx pgx.Tx, taskID uuid.UUID, fv Fi
 	return row, nil
 }
 
-func (s *Service) getTaskFieldValue(ctx context.Context, taskID, fieldDefinitionID uuid.UUID) (queries.TaskFieldValue, bool, error) {
+const storedFieldValueColumns = `id, task_id, field_definition_id, value_text, value_number, value_user_id,
+	value_date, value_datetime, value_json, enum_dictionary_id, enum_version, created_at, updated_at`
+
+func getTaskFieldValueInTx(ctx context.Context, tx pgx.Tx, taskID, fieldDefinitionID uuid.UUID) (queries.TaskFieldValue, bool, error) {
 	var row queries.TaskFieldValue
-	err := s.pool.QueryRow(ctx,
-		`SELECT id, task_id, field_definition_id,
-		        value_text, value_number, value_user_id,
-		        value_date, value_datetime, value_json,
-		        enum_dictionary_id, enum_version,
-		        created_at, updated_at
+	err := tx.QueryRow(ctx,
+		`SELECT `+storedFieldValueColumns+`
 		   FROM task_field_value
 		  WHERE task_id = $1 AND field_definition_id = $2`,
 		taskID, fieldDefinitionID,
@@ -3569,11 +3601,7 @@ func (s *Service) listTaskFieldValuesByTaskIDs(ctx context.Context, taskIDs []uu
 	}
 
 	rows, err := s.pool.Query(ctx, `
-		SELECT id, task_id, field_definition_id,
-		       value_text, value_number, value_user_id,
-		       value_date, value_datetime, value_json,
-		       enum_dictionary_id, enum_version,
-		       created_at, updated_at
+		SELECT `+storedFieldValueColumns+`
 		  FROM task_field_value
 		 WHERE task_id = ANY($1::uuid[])
 		 ORDER BY task_id ASC, field_definition_id ASC
@@ -3855,8 +3883,10 @@ type ListTasksParams struct {
 	Page     int // 1-based; default 1
 	PageSize int // default 20; max 100
 
-	Search          string      // ILIKE across public_id, title, description
+	Search          string // ILIKE across task content and direct comments
+	SearchDisplay   TaskSearchDisplay
 	StatusIDs       []uuid.UUID // filter by one or more status IDs
+	CreatorIDs      []uuid.UUID // filter by one or more task creators
 	Prefixes        []string    // filter by template_snapshot_prefix
 	IncludeSubtasks bool        // include tasks with parent_task_id when true
 	CreatedFrom     *time.Time  // inclusive lower created_at bound
@@ -4355,15 +4385,16 @@ func buildWhereClause(p ListTasksParams, args *argList) string {
 	clauses := []string{"1=1"}
 
 	if p.Search != "" {
-		ph := args.add("%" + p.Search + "%")
-		clauses = append(clauses,
-			fmt.Sprintf(`(t.public_id ILIKE %s OR t.title ILIKE %s OR t.description ILIKE %s)`, ph, ph, ph),
-		)
+		clauses = append(clauses, taskSearchPredicate(p, args))
 	}
 
 	if len(p.StatusIDs) > 0 {
 		ph := args.add(uuidSliceToStrings(p.StatusIDs))
 		clauses = append(clauses, fmt.Sprintf(`t.status_id = ANY(%s::uuid[])`, ph))
+	}
+	if len(p.CreatorIDs) > 0 {
+		ph := args.add(uuidSliceToStrings(p.CreatorIDs))
+		clauses = append(clauses, fmt.Sprintf(`t.created_by = ANY(%s::uuid[])`, ph))
 	}
 
 	if len(p.Prefixes) > 0 {

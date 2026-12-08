@@ -174,10 +174,16 @@ type Phase struct {
 	Busy        bool    `json:"busy"`
 	ResumePhase *string `json:"resume_phase"`
 }
+type Diagnostic struct {
+	Preview string `json:"preview"`
+	SHA256  string `json:"sha256,omitempty"`
+	Size    int64  `json:"size,omitempty"`
+}
 type Error struct {
-	Code        string  `json:"code"`
-	Retryable   bool    `json:"retryable"`
-	ResumePhase *string `json:"resume_phase"`
+	Diagnostic  *Diagnostic `json:"diagnostic,omitempty"`
+	Code        string      `json:"code"`
+	Retryable   bool        `json:"retryable"`
+	ResumePhase *string     `json:"resume_phase"`
 }
 type Decision struct {
 	Text           string   `json:"text"`

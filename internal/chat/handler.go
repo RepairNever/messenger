@@ -17,6 +17,7 @@ import (
 	"msgnr/internal/config"
 	"msgnr/internal/httputil"
 	"msgnr/internal/logger"
+	"msgnr/internal/storage"
 	"msgnr/internal/userstatus"
 )
 
@@ -1298,6 +1299,8 @@ func (h *Handler) chatAttachments(w http.ResponseWriter, r *http.Request, princi
 		switch {
 		case errors.Is(err, ErrNotMember):
 			httputil.WriteJSON(w, http.StatusForbidden, httputil.ErrorBody("not a member of this conversation"))
+		case storage.IsInvalidObjectName(err):
+			httputil.WriteJSON(w, http.StatusBadRequest, httputil.ErrorBody("The filename contains unsupported characters. Rename the file and try again."))
 		case errors.Is(err, ErrInvalidAttachment):
 			httputil.WriteJSON(w, http.StatusBadRequest, httputil.ErrorBody(err.Error()))
 		default:

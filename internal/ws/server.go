@@ -120,8 +120,17 @@ type sessionState struct {
 }
 
 type collabRoom struct {
-	subscribers map[chan outboundMsg]struct{}
-	snapshot    []byte
+	subscribers       map[chan outboundMsg]string
+	snapshot          []byte
+	taskID            string
+	legacyInitializer chan outboundMsg
+	seed              *taskCollabSeed
+}
+
+type taskCollabSeed struct {
+	token    string
+	markdown string
+	viewers  map[chan outboundMsg]struct{}
 }
 
 func newSessionState(authorizedConversationIDs []uuid.UUID, cacheReady bool, disconnect func(reason string)) *sessionState {
@@ -1078,26 +1087,104 @@ func collabRoomKey(kind collabEntityKind, entityID string) string {
 	return string(kind) + ":" + entityID
 }
 
-func (s *Server) joinCollabRoom(kind collabEntityKind, entityID string, session chan outboundMsg) ([]byte, int32) {
-	roomKey := collabRoomKey(kind, entityID)
+func (s *Server) joinCollabRoom(kind collabEntityKind, entityID string, session chan outboundMsg, userID string) ([]byte, int32) {
 	s.collabMu.Lock()
 	defer s.collabMu.Unlock()
+	room := s.joinCollabRoomLocked(kind, entityID, session, userID)
+	return cloneTaskCollabBytes(room.snapshot), int32(len(room.subscribers))
+}
 
+func (s *Server) joinCollabRoomLocked(kind collabEntityKind, entityID string, session chan outboundMsg, userID string) *collabRoom {
+	roomKey := collabRoomKey(kind, entityID)
 	room := s.collabRooms[roomKey]
 	if room == nil {
 		room = &collabRoom{
-			subscribers: make(map[chan outboundMsg]struct{}),
+			subscribers: make(map[chan outboundMsg]string),
+		}
+		if kind == collabEntityTask {
+			room.taskID = entityID
 		}
 		s.collabRooms[roomKey] = room
 	}
-	room.subscribers[session] = struct{}{}
+	_, alreadyJoined := room.subscribers[session]
+	room.subscribers[session] = userID
 
 	if s.collabRoomsBySession[session] == nil {
 		s.collabRoomsBySession[session] = make(map[string]struct{})
 	}
 	s.collabRoomsBySession[session][roomKey] = struct{}{}
 
-	return cloneTaskCollabBytes(room.snapshot), int32(len(room.subscribers))
+	if kind == collabEntityTask {
+		// Recovering clients also get a fresh roster on a repeated subscribe.
+		if alreadyJoined {
+			s.sendTaskMembersLocked(room, session)
+		} else {
+			s.sendTaskMembersLocked(room, nil)
+		}
+	}
+	return room
+}
+
+// Queue snapshots under collabMu so clients observe membership changes in order
+// and a departing subscriber's outbound channel is still open during delivery.
+func (s *Server) sendTaskMembersLocked(room *collabRoom, only chan outboundMsg) {
+	ids := make([]string, 0, len(room.subscribers))
+	for _, id := range room.subscribers {
+		ids = append(ids, id)
+	}
+	s.sendTaskRoomMessageLocked(room, &packetspb.TaskDescriptionCollabMessage{
+		TaskId: room.taskID, Kind: packetspb.TaskDescriptionCollabMessageKind_TASK_DESCRIPTION_COLLAB_MESSAGE_KIND_MEMBERS,
+		SessionUserIds: ids,
+	}, only)
+}
+
+func (s *Server) sendTaskRoomMessageLocked(room *collabRoom, msg *packetspb.TaskDescriptionCollabMessage, only chan outboundMsg) {
+	env := &packetspb.Envelope{
+		ProtocolVersion: protocolVersion,
+		Payload:         &packetspb.Envelope_TaskDescriptionCollabMessage{TaskDescriptionCollabMessage: msg},
+	}
+	for ch, userID := range room.subscribers {
+		if only != nil && ch != only {
+			continue
+		}
+		select {
+		case ch <- outboundMsg{env: env}:
+		default:
+			s.sessionMu.RLock()
+			state := s.sessionsByUser[userID][ch]
+			s.sessionMu.RUnlock()
+			if state != nil {
+				state.disconnectWithReason("task_collab_overflow")
+			}
+		}
+	}
+}
+
+func (s *Server) removeRoomMemberLocked(roomKey string, session chan outboundMsg) {
+	room := s.collabRooms[roomKey]
+	if room == nil {
+		return
+	}
+	if _, ok := room.subscribers[session]; !ok {
+		return
+	}
+	delete(room.subscribers, session)
+	if len(room.subscribers) == 0 {
+		delete(s.collabRooms, roomKey)
+		return
+	}
+	if room.taskID != "" {
+		if room.legacyInitializer == session {
+			room.legacyInitializer = nil
+		}
+		if room.seed != nil {
+			delete(room.seed.viewers, session)
+			if len(room.seed.viewers) == 0 {
+				room.seed = nil
+			}
+		}
+		s.sendTaskMembersLocked(room, nil)
+	}
 }
 
 func (s *Server) leaveCollabRoom(kind collabEntityKind, entityID string, session chan outboundMsg) {
@@ -1105,13 +1192,7 @@ func (s *Server) leaveCollabRoom(kind collabEntityKind, entityID string, session
 	s.collabMu.Lock()
 	defer s.collabMu.Unlock()
 
-	room := s.collabRooms[roomKey]
-	if room != nil {
-		delete(room.subscribers, session)
-		if len(room.subscribers) == 0 {
-			delete(s.collabRooms, roomKey)
-		}
-	}
+	s.removeRoomMemberLocked(roomKey, session)
 
 	roomSet := s.collabRoomsBySession[session]
 	if roomSet != nil {
@@ -1132,14 +1213,7 @@ func (s *Server) removeCollabSession(session chan outboundMsg) {
 	}
 
 	for roomKey := range roomSet {
-		room := s.collabRooms[roomKey]
-		if room == nil {
-			continue
-		}
-		delete(room.subscribers, session)
-		if len(room.subscribers) == 0 {
-			delete(s.collabRooms, roomKey)
-		}
+		s.removeRoomMemberLocked(roomKey, session)
 	}
 	delete(s.collabRoomsBySession, session)
 }
@@ -1198,12 +1272,19 @@ func (s *Server) setCollabRoomSnapshot(kind collabEntityKind, entityID string, s
 	if _, ok := room.subscribers[session]; !ok {
 		return false
 	}
+	// Yjs encodes a pristine document as two zeroes (no structs or deletes).
+	// An uninitialized peer cannot replace the room's snapshot with that update.
+	if kind == collabEntityTask && !hasTaskCollabState(snapshot) {
+		return true
+	}
 	room.snapshot = cloneTaskCollabBytes(snapshot)
+	room.seed = nil
+	room.legacyInitializer = nil
 	return true
 }
 
-func (s *Server) joinTaskCollabRoom(taskID string, session chan outboundMsg) ([]byte, int32) {
-	return s.joinCollabRoom(collabEntityTask, taskID, session)
+func hasTaskCollabState(snapshot []byte) bool {
+	return len(snapshot) > 0 && !(len(snapshot) == 2 && snapshot[0] == 0 && snapshot[1] == 0)
 }
 
 func (s *Server) leaveTaskCollabRoom(taskID string, session chan outboundMsg) {
@@ -1234,18 +1315,63 @@ func (s *Server) setDocumentCollabRoomSnapshot(documentID string, session chan o
 	return s.setCollabRoomSnapshot(collabEntityDocument, documentID, session, snapshot)
 }
 
-func (s *Server) taskCollabSubscribeResponse(taskID string, session chan outboundMsg, persistedMarkdown string) *packetspb.TaskDescriptionCollabSubscribeResponse {
-	roomSnapshot, subscriberCount := s.joinTaskCollabRoom(taskID, session)
+// A capable client prepares its proposal outside its live document. Only the
+// first proposal for this room and saved description may enter the shared doc.
+func (room *collabRoom) acceptTaskSeed(session chan outboundMsg, markdown string, req *packetspb.TaskDescriptionCollabSubscribeRequest) bool {
+	if len(room.snapshot) != 0 || room.legacyInitializer != nil {
+		return false
+	}
+	if req == nil || req.SeedToken == nil {
+		// Older clients initialize in place. Keep their grant exclusive.
+		if room.seed == nil {
+			room.legacyInitializer = session
+		}
+		return false
+	}
+	if room.seed == nil {
+		room.seed = &taskCollabSeed{viewers: make(map[chan outboundMsg]struct{})}
+	}
+	if room.seed.token == "" || room.seed.markdown != markdown {
+		room.seed.token = uuid.NewString()
+		room.seed.markdown = markdown
+	}
+	room.seed.viewers[session] = struct{}{}
+	if req.GetSeedToken() != room.seed.token || !hasTaskCollabState(req.SeedSnapshot) {
+		return false
+	}
+	room.snapshot = cloneTaskCollabBytes(req.SeedSnapshot)
+	room.seed = nil
+	return true
+}
+
+func (s *Server) taskCollabSubscribeResponse(taskID string, session chan outboundMsg, userID, persistedMarkdown string, req *packetspb.TaskDescriptionCollabSubscribeRequest) *packetspb.TaskDescriptionCollabSubscribeResponse {
+	s.collabMu.Lock()
+	defer s.collabMu.Unlock()
+	room := s.joinCollabRoomLocked(collabEntityTask, taskID, session, userID)
+	if room.acceptTaskSeed(session, persistedMarkdown, req) {
+		header := []byte{taskCollabSyncMagic0, taskCollabSyncMagic1, taskCollabSyncProtocolV, byte(taskCollabSyncFrameTypeStateUpdate)}
+		s.sendTaskRoomMessageLocked(room, &packetspb.TaskDescriptionCollabMessage{
+			TaskId: taskID, Kind: packetspb.TaskDescriptionCollabMessageKind_TASK_DESCRIPTION_COLLAB_MESSAGE_KIND_SYNC,
+			Payload: append(header, room.snapshot...),
+		}, nil)
+	}
+	var token string
+	if room.seed != nil {
+		token = room.seed.token
+	}
+	canInitialize := room.legacyInitializer == session && len(room.snapshot) == 0
 	return &packetspb.TaskDescriptionCollabSubscribeResponse{
 		TaskId:            taskID,
 		PersistedMarkdown: persistedMarkdown,
-		SubscriberCount:   subscriberCount,
-		RoomSnapshot:      roomSnapshot,
+		SubscriberCount:   int32(len(room.subscribers)),
+		RoomSnapshot:      cloneTaskCollabBytes(room.snapshot),
+		CanInitialize:     &canInitialize,
+		SeedToken:         token,
 	}
 }
 
 func (s *Server) documentCollabSubscribeResponse(documentID string, session chan outboundMsg, persistedMarkdown string) *packetspb.DocumentContentCollabSubscribeResponse {
-	roomSnapshot, subscriberCount := s.joinCollabRoom(collabEntityDocument, documentID, session)
+	roomSnapshot, subscriberCount := s.joinCollabRoom(collabEntityDocument, documentID, session, "")
 	return &packetspb.DocumentContentCollabSubscribeResponse{
 		DocumentId:        documentID,
 		PersistedMarkdown: persistedMarkdown,
@@ -2947,7 +3073,7 @@ func (s *Server) handleDomainPayload(
 		if description != nil {
 			persistedMarkdown = *description
 		}
-		subscribeResp := s.taskCollabSubscribeResponse(taskID.String(), outboundCh, persistedMarkdown)
+		subscribeResp := s.taskCollabSubscribeResponse(taskID.String(), outboundCh, principal.UserID.String(), persistedMarkdown, req)
 		s.log.Info("ws task collab subscribe",
 			zap.String("task_id", taskID.String()),
 			zap.String("user_id", principal.UserID.String()),

@@ -1,13 +1,7 @@
 <template>
-  <div class="flex min-h-0 flex-1 flex-col gap-2">
-    <BubbleMenu
-      v-if="editor && editable"
-      :editor="editor"
-      :tippy-options="{ placement: 'top', duration: 120, maxWidth: 'none' }"
-      class="task-editor-floating-menu"
-      data-testid="task-description-bubble-menu"
-    >
-      <div class="task-editor-menu-panel">
+  <div ref="editorRoot" class="flex min-h-0 flex-1 flex-col gap-2">
+    <Teleport :to="bubbleMenuElement">
+      <div v-if="editor && editable" class="task-editor-menu-panel" data-testid="task-description-bubble-menu">
         <button
           type="button"
           class="toolbar-btn"
@@ -90,16 +84,10 @@
           Link
         </button>
       </div>
-    </BubbleMenu>
+    </Teleport>
 
-    <FloatingMenu
-      v-if="editor && editable"
-      :editor="editor"
-      :tippy-options="{ placement: 'top-start', duration: 120, maxWidth: 'none' }"
-      class="task-editor-floating-menu"
-      data-testid="task-description-floating-menu"
-    >
-      <div class="task-editor-menu-panel">
+    <Teleport :to="floatingMenuElement">
+      <div v-if="editor && editable" class="task-editor-menu-panel" data-testid="task-description-floating-menu">
         <button
           type="button"
           class="toolbar-btn"
@@ -173,59 +161,66 @@
           Table
         </button>
       </div>
-    </FloatingMenu>
+    </Teleport>
 
-    <div
-      v-if="tableToolbarVisible"
-      class="task-table-toolbar"
-      data-testid="task-description-table-toolbar"
-      @mousedown.prevent
-    >
-      <button
-        type="button"
-        class="toolbar-btn"
-        data-testid="task-description-table-add-row"
-        :disabled="!canRunTableCommand('addRowAfter')"
-        @click.prevent="runTableCommand('addRowAfter')"
-      >
-        + row
-      </button>
-      <button
-        type="button"
-        class="toolbar-btn"
-        data-testid="task-description-table-delete-row"
-        :disabled="!canRunTableCommand('deleteRow')"
-        @click.prevent="runTableCommand('deleteRow')"
-      >
-        - row
-      </button>
-      <button
-        type="button"
-        class="toolbar-btn"
-        data-testid="task-description-table-add-column"
-        :disabled="!canRunTableCommand('addColumnAfter')"
-        @click.prevent="runTableCommand('addColumnAfter')"
-      >
-        + col
-      </button>
-      <button
-        type="button"
-        class="toolbar-btn"
-        data-testid="task-description-table-delete-column"
-        :disabled="!canRunTableCommand('deleteColumn')"
-        @click.prevent="runTableCommand('deleteColumn')"
-      >
-        - col
-      </button>
-      <button
-        type="button"
-        class="toolbar-btn toolbar-btn-danger"
-        data-testid="task-description-table-delete-table"
-        :disabled="!canRunTableCommand('deleteTable')"
-        @click.prevent="runTableCommand('deleteTable')"
-      >
-        Delete table
-      </button>
+    <div v-if="tableToolbarVisible" ref="tableToolbarAnchor"
+      data-testid="task-description-table-toolbar-anchor" :aria-controls="tableToolbarId">
+      <Teleport :to="tableToolbarHost">
+        <div
+          ref="tableToolbarElement"
+          :id="tableToolbarId"
+          class="task-table-toolbar"
+          data-testid="task-description-table-toolbar"
+          @mousedown.prevent
+        >
+          <button
+            type="button"
+            class="toolbar-btn"
+            data-testid="task-description-table-add-row"
+            :disabled="!canRunTableCommand('addRowAfter')"
+            @click.prevent="runTableCommand('addRowAfter')"
+          >
+            + row
+          </button>
+          <button
+            type="button"
+            class="toolbar-btn"
+            data-testid="task-description-table-delete-row"
+            :disabled="!canRunTableCommand('deleteRow')"
+            :title="canRunTableCommand('deleteRow') ? 'Delete row' : LAST_ROW_EXPLANATION"
+            @click.prevent="runTableCommand('deleteRow')"
+          >
+            Delete row
+          </button>
+          <button
+            type="button"
+            class="toolbar-btn"
+            data-testid="task-description-table-add-column"
+            :disabled="!canRunTableCommand('addColumnAfter')"
+            @click.prevent="runTableCommand('addColumnAfter')"
+          >
+            + col
+          </button>
+          <button
+            type="button"
+            class="toolbar-btn"
+            data-testid="task-description-table-delete-column"
+            :disabled="!canRunTableCommand('deleteColumn')"
+            @click.prevent="runTableCommand('deleteColumn')"
+          >
+            - col
+          </button>
+          <button
+            type="button"
+            class="toolbar-btn toolbar-btn-danger"
+            data-testid="task-description-table-delete-table"
+            :disabled="!canRunTableCommand('deleteTable')"
+            @click.prevent="runTableCommand('deleteTable')"
+          >
+            Delete table
+          </button>
+        </div>
+      </Teleport>
     </div>
 
     <div
@@ -234,6 +229,7 @@
       class="min-h-[140px] px-3 py-2"
     >
       <AttachmentMarkdownContent :markdown="markdownDraft" />
+      <p class="mt-2 text-xs text-app-muted" role="status">Syncing the shared description…</p>
     </div>
 
     <EditorContent
@@ -293,25 +289,26 @@
 </template>
 
 <script setup lang="ts">
-import { computed, nextTick, onBeforeUnmount, ref, watch } from 'vue'
+import { computed, nextTick, onBeforeUnmount, ref, toRaw, useId, watch } from 'vue'
 import type { Doc as YDoc } from 'yjs'
-import type { Awareness } from 'y-protocols/awareness'
-import { Node as TiptapNode, type AnyExtension } from '@tiptap/core'
-import StarterKit from '@tiptap/starter-kit'
+import type { RichTextCollabProvider } from '@/composables/useRichTextCollab'
 import Collaboration from '@tiptap/extension-collaboration'
 import CollaborationCaret from '@tiptap/extension-collaboration-caret'
-import Link from '@tiptap/extension-link'
-import { TaskItem, TaskList } from '@tiptap/extension-list'
-import { Table } from '@tiptap/extension-table'
-import TableRow from '@tiptap/extension-table-row'
-import TableHeader from '@tiptap/extension-table-header'
-import TableCell from '@tiptap/extension-table-cell'
-import { DOMParser as ProseMirrorDOMParser } from '@tiptap/pm/model'
+import { parseTaskDescriptionHtml, parseTaskDescriptionMarkdown, taskDescriptionExtensions } from '@/editor/taskDescriptionSchema'
+import {
+  PendingAttachmentInsertionsExtension, registerAttachmentInsertion, attachmentInsertionPosition,
+  removeAttachmentInsertion, type AttachmentInsertion,
+} from '@/editor/pendingAttachmentInsertions'
+import type { Editor } from '@tiptap/core'
 import { TextSelection } from '@tiptap/pm/state'
+import { selectedRect } from '@tiptap/pm/tables'
+import { canRemoveTableRows, LAST_ROW_EXPLANATION } from '@/editor/taskTableRowActions'
+import { trackTaskTableToolbar } from '@/editor/taskTableControlsLayout'
 import type { EditorView } from '@tiptap/pm/view'
-import { prosemirrorJSONToYXmlFragment } from '@tiptap/y-tiptap'
+import { prosemirrorJSONToYXmlFragment, ySyncPluginKey } from '@tiptap/y-tiptap'
 import { EditorContent, useEditor } from '@tiptap/vue-3'
-import { BubbleMenu, FloatingMenu } from '@tiptap/vue-3/menus'
+import BubbleMenu from '@tiptap/extension-bubble-menu'
+import FloatingMenu from '@tiptap/extension-floating-menu'
 import router from '@/router'
 import AttachmentMarkdownContent from '@/components/AttachmentMarkdownContent.vue'
 import MessageTagPicker, { type MessageTagPickerItem } from '@/components/MessageTagPicker.vue'
@@ -335,9 +332,6 @@ import {
 import { handleMarkdownLinkClick } from '@/utils/linkNavigation'
 import { renderTaskMarkdownToHtml } from '@/utils/taskMarkdown'
 import { tiptapJsonToMarkdown } from '@/utils/tiptapMarkdown'
-import { CodeBlockHighlightExtension } from '@/editor/codeBlockHighlight'
-import { FenceOnEnterExtension } from '@/editor/richTextShortcuts'
-import { TASK_TABLE_CELL_MIN_WIDTH, TaskTableNodeViewExtension } from '@/editor/taskTableView'
 import { useChatStore } from '@/stores/chat'
 import { NotificationLevel } from '@/shared/proto/packets_pb'
 
@@ -347,10 +341,13 @@ type TableCommandRunner = Record<TableCommand, () => { run: () => boolean }>
 const props = withDefaults(defineProps<{
   modelValue: string
   editable?: boolean
+  autoLinkUrls?: boolean
   collabDoc?: YDoc | null
-  collabProvider?: { awareness: Awareness } | null
+  collabProvider?: RichTextCollabProvider | null
   collabField?: string
   allowLocalDraftSeed?: boolean
+  hasSyncedContent?: boolean
+  waitingForInitialSync?: boolean
   collabHasRemotePeers?: boolean
   forceLocalSyncToken?: number
   ownerKind?: AttachmentOwnerKind | null
@@ -364,6 +361,7 @@ const props = withDefaults(defineProps<{
   uploadAttachments: (files: File[]) => Promise<OwnedAttachmentUpload[] | null>
 }>(), {
   editable: true,
+  autoLinkUrls: false,
   collabDoc: null,
   collabProvider: null,
   collabField: 'task_description',
@@ -378,17 +376,36 @@ const props = withDefaults(defineProps<{
 
 const emit = defineEmits<{
   'update:modelValue': [value: string]
+  'localEdit': [value: string]
+  'hydrateContent': [value: string]
   'blur': []
+  'attachmentError': [message: string]
 }>()
 
 const SCROLL_SELECTION_VISIBILITY_MARGIN_PX = 4
 
 const markdownDraft = ref(props.modelValue ?? '')
+let sourceMarkdown = markdownDraft.value
+let renderedSource: string | undefined
 const suppressEditorSync = ref(false)
 const syncingFromEditor = ref(false)
 const syncingFromModel = ref(0)
 const editorContentEmpty = ref(true)
 const editorViewVersion = ref(0)
+const editorRoot = ref<HTMLElement | null>(null)
+const tableToolbarAnchor = ref<HTMLElement | null>(null)
+const tableToolbarElement = ref<HTMLElement | null>(null)
+const tableToolbarId = useId()
+const tableToolbarHost = computed(() => editorRoot.value?.closest('.dlg-overlay') ?? 'body')
+let stopTableToolbar: (() => void) | undefined
+watch([editorRoot, tableToolbarAnchor, tableToolbarElement, tableToolbarHost], () => {
+  stopTableToolbar?.()
+  stopTableToolbar = undefined
+  if (editorRoot.value && tableToolbarAnchor.value && tableToolbarElement.value) {
+    stopTableToolbar = trackTaskTableToolbar(editorRoot.value, tableToolbarAnchor.value, tableToolbarElement.value)
+  }
+}, { flush: 'post' })
+onBeforeUnmount(() => stopTableToolbar?.())
 let seedInProgress = false
 const DEBUG_TASK_DESC = import.meta.env.DEV
 
@@ -397,7 +414,8 @@ const editable = computed(() => !!props.editable)
 const chatStore = useChatStore()
 const showRenderedFallback = computed(() =>
   collabEnabled.value &&
-  markdownDraft.value.trim() !== '' &&
+  !props.hasSyncedContent &&
+  (props.waitingForInitialSync || markdownDraft.value.trim() !== '') &&
   editorContentEmpty.value,
 )
 const attachmentObjectUrls = new Map<string, string>()
@@ -426,27 +444,6 @@ const mentionPickerDocuments = computed(() => mentionPickerItems.value.filter(it
 const tableToolbarVisible = computed(() => {
   editorViewVersion.value
   return !!editor.value && editable.value && editor.value.isActive('table')
-})
-
-const AttachmentImage = TiptapNode.create({
-  name: 'image',
-  group: 'block',
-  draggable: true,
-  selectable: true,
-  atom: true,
-  addAttributes() {
-    return {
-      src: { default: null },
-      alt: { default: '' },
-      title: { default: null },
-    }
-  },
-  parseHTML() {
-    return [{ tag: 'img[src]' }]
-  },
-  renderHTML({ HTMLAttributes }) {
-    return ['img', HTMLAttributes]
-  },
 })
 
 function markdownSignature(input: string): string {
@@ -538,8 +535,13 @@ function revokeAttachmentObjectUrls() {
   attachmentLoadsInFlight.clear()
 }
 
+function mountedEditorRoot() {
+  const current = editor.value
+  return current && !current.isDestroyed ? current.view.dom : undefined
+}
+
 async function resolveEditorAttachmentImages() {
-  const root = editor.value?.view.dom as HTMLElement | undefined
+  const root = mountedEditorRoot()
   if (!root) return
   const imageEls = Array.from(root.querySelectorAll([
     'img[src^="msgnr-attachment://"]',
@@ -560,12 +562,11 @@ async function resolveEditorAttachmentImages() {
     attachmentLoadsInFlight.add(attachmentUrl)
     fetchEditorAttachmentBlob(parsed.ownerKind, parsed.ownerId, parsed.attachmentId)
       .then((blob) => {
+        const currentRoot = mountedEditorRoot()
+        if (!currentRoot) return
         const objectUrl = URL.createObjectURL(blob)
         attachmentObjectUrls.set(attachmentUrl, objectUrl)
-        const currentRoot = editor.value?.view.dom as HTMLElement | undefined
-        const pendingEls = currentRoot
-          ? Array.from(currentRoot.querySelectorAll(`img[data-attachment-url="${attachmentUrl}"]`)) as HTMLImageElement[]
-          : []
+        const pendingEls = currentRoot.querySelectorAll<HTMLImageElement>(`img[data-attachment-url="${attachmentUrl}"]`)
         for (const pendingEl of pendingEls) {
           pendingEl.src = objectUrl
           pendingEl.classList.add('attachment-editor-inline-image')
@@ -588,7 +589,7 @@ function queueResolveEditorAttachmentImages() {
 
 function queueDecorateEditorMentionAnchors() {
   queueMicrotask(() => {
-    const root = editor.value?.view.dom as HTMLElement | undefined
+    const root = mountedEditorRoot()
     if (!root) return
     decorateDescriptionMentionAnchors(root)
   })
@@ -796,13 +797,61 @@ function buildEditorAttachmentNodes(rows: OwnedAttachmentUpload[]) {
   })
 }
 
-async function uploadAndInsertFiles(files: File[]) {
+let attachmentGeneration = 0
+let attachmentSequence = 0
+const attachmentInsertions = new Set<AttachmentInsertion>()
+
+function captureAttachmentInsertion(position?: number): AttachmentInsertion | null {
+  const current = editor.value
+  if (!current || current.isDestroyed || !editable.value || props.waitingForInitialSync) return null
+  if (props.attachmentUploadMode !== 'task-staged' && (!props.ownerKind || !props.ownerId)) return null
+  const generation = attachmentGeneration
+  const id = `attachment-${++attachmentSequence}`
+  registerAttachmentInsertion(current.view, id, position ?? current.state.selection.from)
+  let cancelled = false
+  const insertion: AttachmentInsertion = {
+    cancel() {
+      if (cancelled) return
+      cancelled = true
+      attachmentInsertions.delete(insertion)
+      if (!current.isDestroyed) removeAttachmentInsertion(current.view, id)
+    },
+    async upload(files) {
+      try {
+        if (cancelled || !files.length) return
+        const uploaded = await props.uploadAttachments(files)
+        if (!uploaded?.length || cancelled || generation !== attachmentGeneration || current.isDestroyed || current !== editor.value) return
+        const target = attachmentInsertionPosition(current.state, id)
+        if (!editable.value || props.waitingForInitialSync || target === null) {
+          emit('attachmentError', 'Files uploaded, but could not be inserted. Please attach them again when editing is available.')
+          return
+        }
+        current.chain().insertContentAt(target, buildEditorAttachmentNodes(uploaded), { updateSelection: false }).run()
+        current.commands.focus(undefined, { scrollIntoView: false })
+        queueResolveEditorAttachmentImages()
+      } finally {
+        insertion.cancel()
+      }
+    },
+  }
+  attachmentInsertions.add(insertion)
+  return insertion
+}
+
+function invalidateAttachmentInsertions() {
+  attachmentGeneration += 1
+  for (const insertion of attachmentInsertions) insertion.cancel()
+}
+
+watch(
+  [() => props.ownerKind, () => props.ownerId, () => props.collabDoc, () => props.forceLocalSyncToken],
+  invalidateAttachmentInsertions,
+  { flush: 'sync' },
+)
+
+async function uploadAndInsertFiles(files: File[], position?: number) {
   if (!files.length) return
-  if (props.attachmentUploadMode !== 'task-staged' && (!props.ownerKind || !props.ownerId)) return
-  const uploaded = await props.uploadAttachments(files)
-  if (!uploaded || !editor.value) return
-  editor.value.chain().focus().insertContent(buildEditorAttachmentNodes(uploaded)).run()
-  queueResolveEditorAttachmentImages()
+  await captureAttachmentInsertion(position)?.upload(files)
 }
 
 function isScrollableY(element: HTMLElement): boolean {
@@ -842,45 +891,26 @@ function shouldKeepCurrentScrollForSelection(view: EditorView): boolean {
   }
 }
 
+// Register the menus with the initial editor. Adding plugins when sync
+// finishes rebinds Yjs and can replace the first keystroke with its old state.
+const bubbleMenuElement = document.createElement('div')
+const floatingMenuElement = document.createElement('div')
 const extensions = computed(() => {
-  const list: AnyExtension[] = [
-    StarterKit.configure({
-      undoRedo: collabEnabled.value ? false : {},
-      link: false,
-    }),
-    FenceOnEnterExtension,
-    CodeBlockHighlightExtension,
-    Link.configure({
-      openOnClick: false,
-      autolink: false,
-      defaultProtocol: 'https',
-    }),
-    TaskList,
-    TaskItem.configure({
-      nested: true,
-      HTMLAttributes: {
-        'data-type': 'taskItem',
-      },
-    }),
-    AttachmentImage,
-    TaskTableNodeViewExtension,
-    Table.configure({
-      cellMinWidth: TASK_TABLE_CELL_MIN_WIDTH,
-      resizable: false,
-    }),
-    TableRow,
-    TableHeader,
-    TableCell,
-  ]
+  const list = taskDescriptionExtensions(collabEnabled.value, props.autoLinkUrls)
+  list.push(
+    PendingAttachmentInsertionsExtension,
+    BubbleMenu.configure({ element: bubbleMenuElement, options: { placement: 'top' } }),
+    FloatingMenu.configure({ element: floatingMenuElement, options: { placement: 'top-start' } }),
+  )
 
   if (collabEnabled.value && props.collabDoc) {
     list.push(Collaboration.configure({
-      document: props.collabDoc,
+      document: toRaw(props.collabDoc),
       field: props.collabField,
     }))
     if (props.collabProvider) {
       list.push(CollaborationCaret.configure({
-        provider: props.collabProvider,
+        provider: { awareness: toRaw(props.collabProvider.awareness) },
         user: {
           id: props.collabUser?.id ?? '',
           name: props.collabUser?.name ?? 'User',
@@ -892,6 +922,15 @@ const extensions = computed(() => {
 
   return list
 })
+
+function markdownFromEditor(current: Editor): string {
+  const rendered = tiptapJsonToMarkdown(current.getJSON())
+  if (props.ownerKind !== 'task') return rendered
+  // Markdown has several spellings for the same editor document. Recover the
+  // exact source on initial sync and when a rendered edit is undone.
+  renderedSource ??= tiptapJsonToMarkdown(parseTaskDescriptionMarkdown(current.schema, sourceMarkdown).toJSON())
+  return rendered === renderedSource ? sourceMarkdown : rendered
+}
 
 const editor = useEditor({
   extensions: extensions.value,
@@ -968,11 +1007,8 @@ const editor = useEditor({
       const files = Array.from(event.dataTransfer?.files ?? [])
       if (!files.length) return false
       const coords = view.posAtCoords({ left: event.clientX, top: event.clientY })
-      if (coords) {
-        view.dispatch(view.state.tr.setSelection(TextSelection.near(view.state.doc.resolve(coords.pos))))
-      }
       event.preventDefault()
-      void uploadAndInsertFiles(files)
+      void uploadAndInsertFiles(files, coords?.pos)
       return true
     },
   },
@@ -985,11 +1021,11 @@ const editor = useEditor({
     queueResolveEditorAttachmentImages()
     queueDecorateEditorMentionAnchors()
   },
-  onUpdate({ editor: nextEditor }) {
+  onUpdate({ editor: nextEditor, transaction }) {
     refreshEditorViewState()
     syncEditorContentEmpty('onUpdate:start')
     if (suppressEditorSync.value) return
-    const nextMarkdown = tiptapJsonToMarkdown(nextEditor.getJSON())
+    const nextMarkdown = markdownFromEditor(nextEditor)
     descLog('onUpdate', {
       collab: collabEnabled.value,
       next: markdownSignature(nextMarkdown),
@@ -997,6 +1033,13 @@ const editor = useEditor({
       snapshot: editorStateSnapshot(),
     })
     if (nextMarkdown === markdownDraft.value) return
+    const sync = transaction.getMeta(ySyncPluginKey)
+    if (sync?.isChangeOrigin && !sync.isUndoRedoOperation && props.collabProvider?.snapshotContent) {
+      emit('hydrateContent', nextMarkdown)
+    }
+    if (nextEditor.isEditable && transaction.docChanged && !syncingFromModel.value && (!sync?.isChangeOrigin || sync.isUndoRedoOperation)) {
+      emit('localEdit', nextMarkdown)
+    }
     syncingFromEditor.value = true
     markdownDraft.value = nextMarkdown
     emit('update:modelValue', nextMarkdown)
@@ -1020,6 +1063,10 @@ function isActive(name: string, attrs?: Record<string, unknown>) {
 function canRunTableCommand(command: TableCommand): boolean {
   if (!editor.value || !editable.value || !isActive('table')) return false
   try {
+    if (command === 'deleteRow') {
+      const rect = selectedRect(editor.value.state)
+      if (!canRemoveTableRows(rect.map.height, rect.bottom - rect.top)) return false
+    }
     const chain = editor.value.can().chain().focus() as unknown as TableCommandRunner
     return chain[command]().run()
   } catch {
@@ -1034,14 +1081,15 @@ function runTableCommand(command: TableCommand) {
   refreshEditorViewState()
 }
 
-function setContentWithSafeSelection(html: string): boolean {
+function setContentWithSafeSelection(markdown: string, html: string): boolean {
   if (!editor.value || !props.collabDoc) return false
   const schema = editor.value.schema
-  const wrapper = document.createElement('div')
-  wrapper.innerHTML = html
-  const parsedDoc = ProseMirrorDOMParser.fromSchema(schema).parse(wrapper)
-  const fragment = props.collabDoc.getXmlFragment(props.collabField)
-  props.collabDoc.transact(() => {
+  const parsedDoc = props.ownerKind === 'task'
+    ? parseTaskDescriptionMarkdown(schema, markdown, html)
+    : parseTaskDescriptionHtml(schema, html)
+  const doc = toRaw(props.collabDoc)
+  const fragment = doc.getXmlFragment(props.collabField)
+  doc.transact(() => {
     fragment.delete(0, fragment.length)
     prosemirrorJSONToYXmlFragment(schema, parsedDoc.toJSON(), fragment)
   })
@@ -1065,7 +1113,7 @@ function setEditorContentFromMarkdown(markdown: string, emitUpdate: boolean, rea
     }
     const strategy = collabEnabled.value ? 'safe-transaction' : 'setContent'
     const ok = collabEnabled.value
-      ? setContentWithSafeSelection(html)
+      ? setContentWithSafeSelection(markdown, html)
       : editor.value.commands.setContent(html, { emitUpdate })
     descLog('setEditorContentFromMarkdown:done', {
       reason,
@@ -1130,7 +1178,7 @@ function maybeSeedCollabEditorFromDraft(reason: string) {
     empty,
     snapshot: editorStateSnapshot(),
   })
-  if (!props.allowLocalDraftSeed) return
+  if (!props.allowLocalDraftSeed || props.hasSyncedContent) return
   if (draft.trim() === '') return
   if (!empty) return
   seedInProgress = true
@@ -1215,6 +1263,8 @@ watch(
       current: markdownSignature(markdownDraft.value),
     })
     if (normalized === markdownDraft.value) return
+    sourceMarkdown = normalized
+    renderedSource = undefined
     syncingFromModel.value += 1
     markdownDraft.value = normalized
     queueMicrotask(() => {
@@ -1255,7 +1305,7 @@ watch(markdownDraft, (next) => {
 watch(
   () => props.editable,
   (next) => {
-    editor.value?.setEditable(!!next)
+    editor.value?.setEditable(!!next, false)
   },
 )
 
@@ -1306,6 +1356,17 @@ watch(editor, (next) => {
   setEditorContentFromMarkdown(markdownDraft.value, false, 'watch-editor-immediate')
 }, { immediate: true })
 
+// A snapshot can arrive before the editor mounts, or contain a deliberate
+// deletion that generates no editor update. Adopt its contents in either case.
+watch([editor, () => props.hasSyncedContent], ([current, synced]) => {
+  if (!current || !synced) return
+  const markdown = markdownFromEditor(current)
+  if (markdown !== markdownDraft.value) {
+    if (props.collabProvider?.snapshotContent !== false) emit('hydrateContent', markdown)
+    markdownDraft.value = markdown
+  }
+}, { flush: 'post' })
+
 watch(showRenderedFallback, (next, prev) => {
   if (!collabEnabled.value) return
   if (next === prev) return
@@ -1327,6 +1388,7 @@ watch(() => imagePreview.value.open, (open) => {
 })
 
 onBeforeUnmount(() => {
+  invalidateAttachmentInsertions()
   if (mentionSearchDebounceTimer) {
     clearTimeout(mentionSearchDebounceTimer)
     mentionSearchDebounceTimer = null
@@ -1338,9 +1400,11 @@ onBeforeUnmount(() => {
 defineExpose<{
   editor: typeof editor
   convertSelectionToCodeBlock: typeof convertSelectionToCodeBlock
+  captureAttachmentInsertion: typeof captureAttachmentInsertion
 }>({
   editor,
   convertSelectionToCodeBlock,
+  captureAttachmentInsertion,
 })
 </script>
 
@@ -1366,6 +1430,8 @@ defineExpose<{
 }
 
 .task-table-toolbar {
+  box-sizing: border-box;
+  z-index: 40;
   @apply flex flex-wrap gap-1 rounded border border-chat-border bg-chat-bg/95 p-1 shadow-lg;
 }
 
@@ -1563,5 +1629,63 @@ defineExpose<{
 
 .task-description-editor-content :deep(.collaboration-carets__label) {
   @apply absolute -top-5 left-0 whitespace-nowrap rounded px-1.5 py-0.5 text-[10px] text-white;
+}
+.task-description-editor-content :deep(.task-table-wrapper--editable) {
+  --task-row-action-size: 32px;
+  grid-template-areas: "actions viewport column" "actions row spacer";
+  grid-template-columns: var(--task-row-action-size) minmax(0, 1fr) 20px;
+}
+.task-description-editor-content :deep(.task-table-row-actions) {
+  position: absolute;
+  width: var(--task-row-action-size);
+  height: var(--task-row-action-size);
+  display: grid;
+  place-items: center;
+  border: 1px solid rgb(var(--color-divider));
+  border-radius: 6px;
+  color: rgb(var(--color-text-secondary));
+  background: rgb(var(--color-surface));
+  cursor: pointer;
+  z-index: 10;
+}
+.task-description-editor-content :deep(.task-table-row-actions[hidden]),
+:global(.task-table-row-menu[hidden]) { display: none !important; }
+.task-description-editor-content :deep(.task-table-row-target > td),
+.task-description-editor-content :deep(.task-table-row-target > th) {
+  background: rgb(var(--color-selection-bg) / 0.18);
+  box-shadow: inset 0 1px rgb(var(--color-selection-border)), inset 0 -1px rgb(var(--color-selection-border));
+}
+:global(.task-table-row-menu) {
+  position: fixed;
+  z-index: 1000;
+  width: 220px;
+  box-sizing: border-box;
+  overflow: auto;
+  padding: 4px;
+  border: 1px solid rgb(var(--color-divider));
+  border-radius: 7px;
+  color: rgb(var(--color-text-primary));
+  background: rgb(var(--color-surface));
+}
+:global(.task-table-row-menu-item) {
+  width: 100%;
+  min-height: 32px;
+  text-align: left;
+  padding: 6px 8px;
+  border: 0;
+  border-radius: 4px;
+  font: inherit;
+  color: rgb(var(--color-text-primary));
+  background: transparent;
+  cursor: pointer;
+}
+:global(.task-table-row-menu-item:hover:not(:disabled)) { background: rgb(var(--color-surface-hover)); }
+:global(.task-table-row-menu-item:disabled) { color: rgb(var(--color-text-muted)); cursor: not-allowed; }
+:global(.task-table-row-menu-explanation) { padding: 4px 8px; font-size: 0.8125rem; color: rgb(var(--color-text-secondary)); }
+.task-description-editor-content :deep(.task-table-row-actions:focus-visible),
+:global(.task-table-row-menu-item:focus-visible) { outline: 2px solid rgb(var(--color-text-primary)); outline-offset: 1px; }
+@media (any-pointer: coarse), (max-width: 640px) {
+  .task-description-editor-content :deep(.task-table-wrapper--editable) { --task-row-action-size: 44px; }
+  :global(.task-table-row-menu-item) { min-height: 44px; }
 }
 </style>

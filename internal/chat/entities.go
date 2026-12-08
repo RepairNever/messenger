@@ -148,6 +148,14 @@ func TaskHref(publicID string) string {
 	return "/tasks/" + strings.ToLower(strings.TrimSpace(publicID))
 }
 
+func normalizeTaskEntityHref(raw, publicID string) (string, error) {
+	task := TaskHref(publicID)
+	if coder := task + "#coder"; strings.TrimSpace(raw) == coder {
+		return coder, nil
+	}
+	return task, validateEntityHref(raw, task)
+}
+
 func normalizeDocumentHref(documentID uuid.UUID) string {
 	return "/documents/" + documentID.String()
 }
@@ -294,11 +302,10 @@ func (s *Service) validateAndNormalizeMessageEntities(
 			if err != nil {
 				return nil, fmt.Errorf("chat.validateAndNormalizeMessageEntities task check: %w", err)
 			}
-			expectedHref := TaskHref(publicID)
-			if err := validateEntityHref(entity.Href, expectedHref); err != nil {
+			entity.Href, err = normalizeTaskEntityHref(entity.Href, publicID)
+			if err != nil {
 				return nil, ErrInvalidMessageEntity
 			}
-			entity.Href = expectedHref
 		case MessageEntityKindDocument:
 			var documentID uuid.UUID
 			err := q.QueryRow(ctx, `

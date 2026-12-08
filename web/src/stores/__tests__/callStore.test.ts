@@ -651,6 +651,7 @@ describe('callStore join token error handling', () => {
     wsStore.onCreateCallResponse = vi.fn() as typeof wsStore.onCreateCallResponse
     wsStore.onProtocolError = vi.fn((cb) => {
       protocolErrorHandler.current = cb as typeof protocolErrorHandler.current
+      return () => { protocolErrorHandler.current = null }
     }) as typeof wsStore.onProtocolError
     wsStore.onInviteCallMembersResponse = vi.fn() as typeof wsStore.onInviteCallMembersResponse
     wsStore.onCallInviteActionAck = vi.fn() as typeof wsStore.onCallInviteActionAck
@@ -707,6 +708,7 @@ describe('callStore join token error handling', () => {
     }) as typeof wsStore.onJoinCallTokenResponse
     wsStore.onProtocolError = vi.fn((cb) => {
       protocolErrorHandler.current = cb as typeof protocolErrorHandler.current
+      return () => { protocolErrorHandler.current = null }
     }) as typeof wsStore.onProtocolError
     wsStore.onInviteCallMembersResponse = vi.fn() as typeof wsStore.onInviteCallMembersResponse
     wsStore.onCallInviteActionAck = vi.fn() as typeof wsStore.onCallInviteActionAck
@@ -765,6 +767,7 @@ describe('callStore join token error handling', () => {
     wsStore.onCreateCallResponse = vi.fn() as typeof wsStore.onCreateCallResponse
     wsStore.onProtocolError = vi.fn((cb) => {
       protocolErrorHandler.current = cb as typeof protocolErrorHandler.current
+      return () => { protocolErrorHandler.current = null }
     }) as typeof wsStore.onProtocolError
     wsStore.onInviteCallMembersResponse = vi.fn() as typeof wsStore.onInviteCallMembersResponse
     wsStore.onCallInviteActionAck = vi.fn() as typeof wsStore.onCallInviteActionAck

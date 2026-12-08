@@ -46,7 +46,11 @@
                 <span v-if="s.sync">{{ words(s.sync.stage) }} · {{ s.sync.completed }} / {{ s.sync.total }} repositories</span>
                 <span v-if="s.error_code" class="text-app-danger">Last error · {{ words(s.error_code) }}</span>
               </div>
-              <AnalyticsAnalysisRow v-if="s.analysis_id && analyses.has(s.analysis_id)" v-bind="row(analyses.get(s.analysis_id)!)" :show-phase="s.phase !== analyses.get(s.analysis_id)!.phase" @reset="confirmReset" @stop="stop" />
+              <p v-if="s.stage === 'coder'" class="text-xs">
+                Coder · <RouterLink v-if="s.task_public_id" :to="taskLink(s.task_public_id, '#coder')" class="text-accent-text underline">{{ s.task_public_id }}</RouterLink>
+                <span v-else class="break-all">{{ s.analysis_id }}</span>
+              </p>
+              <AnalyticsAnalysisRow v-else-if="s.analysis_id && analyses.has(s.analysis_id)" v-bind="row(analyses.get(s.analysis_id)!)" :show-phase="s.phase !== analyses.get(s.analysis_id)!.phase" @reset="confirmReset" @stop="stop" />
               <p v-else-if="s.analysis_id" class="break-all text-xs text-app-muted">Analysis {{ s.analysis_id }} · Task details unavailable</p>
               <p v-if="slotResets.get(s.slot)" class="text-xs">{{ resetProgress(slotResets.get(s.slot)!) }}</p>
             </article>
@@ -63,7 +67,11 @@
               #{{ index + 1 }} · {{ queueReason(q) }}
               · Time queued <time v-if="q.enqueued_at" :datetime="q.enqueued_at" :title="date(q.enqueued_at)">{{ elapsed(q.enqueued_at) }}</time><template v-else>unknown</template>
             </p>
-            <AnalyticsAnalysisRow v-if="analyses.has(q.analysis_id)" v-bind="row(analyses.get(q.analysis_id)!)" @reset="confirmReset" @stop="stop" />
+            <p v-if="q.stage === 'coder'" class="text-xs">
+              Coder · <RouterLink v-if="q.task_public_id" :to="taskLink(q.task_public_id, '#coder')" class="text-accent-text underline">{{ q.task_public_id }}</RouterLink>
+              <span v-else class="break-all">{{ q.analysis_id }}</span>
+            </p>
+            <AnalyticsAnalysisRow v-else-if="analyses.has(q.analysis_id)" v-bind="row(analyses.get(q.analysis_id)!)" @reset="confirmReset" @stop="stop" />
             <p v-else class="break-all text-app-muted">Analysis {{ q.analysis_id }} · Task details unavailable</p>
           </li>
         </ol>
@@ -145,7 +153,7 @@ const reportState = computed(() => snapshot.value?.worker.state === 'fresh' &&
   ? 'stale (last known)' : snapshot.value?.worker.state)
 const words = (v: string) => v.replace(/_/g, ' ')
 const date = (v: string) => new Date(v).toLocaleString()
-const taskLink = (key: string) => ({ name: 'tasks-card', params: { taskSlug: taskSlugFromPublicId(key) }, hash: '#analytic' })
+const taskLink = (key: string, hash = '#analytic') => ({ name: 'tasks-card', params: { taskSlug: taskSlugFromPublicId(key) }, hash })
 const stateLabels = { free: 'Free', busy: 'Working', preparing: 'Preparing', waiting_user: 'Waiting for user', releasing: 'Releasing',
   recovering: 'Recovering', resetting: 'Resetting', quarantined: 'Quarantined' }
 

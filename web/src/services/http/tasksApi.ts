@@ -1,5 +1,6 @@
 import { AxiosError } from 'axios'
 import { createAuthenticatedClient } from './client'
+import { taskSearchDisplay } from './taskSearchDisplay'
 import type { UserCustomStatusDto } from '@/types/userStatus'
 
 const http = createAuthenticatedClient()
@@ -486,6 +487,7 @@ export interface UpdateTaskStatusPayload {
 
 export interface UpdateTaskDescriptionPayload {
   description?: string | null
+  base_description?: string
   force_snapshot?: boolean
 }
 
@@ -665,6 +667,7 @@ export interface TaskListParams {
   search?: string
   // Repeatable: maps to multiple status_id= query params
   status_ids?: string[]
+  creator_ids?: string[]
   // Repeatable: maps to multiple prefix= query params
   prefixes?: string[]
   // Include subtasks alongside top-level tasks when true; default hides them.
@@ -684,7 +687,7 @@ export interface TaskListParams {
 
 export type TaskFilterPayload = Pick<
   TaskListParams,
-  'search' | 'status_ids' | 'prefixes' | 'include_subtasks' | 'created_from' | 'created_to' | 'field_filters' | 'dictionary_filters'
+  'search' | 'status_ids' | 'creator_ids' | 'prefixes' | 'include_subtasks' | 'created_from' | 'created_to' | 'field_filters' | 'dictionary_filters'
 >
 
 // Mirrors backend StatusRow (subset used in list)
@@ -754,9 +757,13 @@ export interface TaskStatusPortionResponse {
 
 function buildTaskFilterQuery(params: TaskListParams): URLSearchParams {
   const q = new URLSearchParams()
-  if (params.search) q.set('search', params.search)
+  if (params.search) {
+    q.set('search', params.search)
+    q.set('search_display', JSON.stringify(taskSearchDisplay(params.search)))
+  }
 
   params.status_ids?.forEach(id => q.append('status_id', id))
+  params.creator_ids?.forEach(id => q.append('creator_id', id))
   params.prefixes?.forEach(p => q.append('prefix', p))
   // Serialize the boolean explicitly when provided so the client does not
   // depend on the backend default for subtask visibility.

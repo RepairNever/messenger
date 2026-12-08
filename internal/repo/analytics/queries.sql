@@ -100,6 +100,12 @@ SELECT * FROM analytics_entry WHERE session_id=$1 AND input_id=$2 AND kind=$3 OR
 SELECT * FROM analytics_entry
 WHERE session_id = $1 AND kind = 'error' AND data->>'code' = 'workspace_reset_required'
 ORDER BY entry_seq LIMIT 1;
+-- name: AnalyticsReportEntries :many
+SELECT id FROM analytics_entry WHERE session_id=$1 AND kind='error' AND data->'diagnostic'->>'sha256' <> '' ORDER BY entry_seq;
+-- name: AnalyticsForgetPurgedReport :exec
+UPDATE analytics_entry AS e SET data = e.data #- '{diagnostic,sha256}' #- '{diagnostic,size}'
+WHERE e.session_id=sqlc.arg(session_id) AND e.id=sqlc.arg(id) AND e.kind='error'
+  AND EXISTS (SELECT 1 FROM analytics_session AS s WHERE s.id=e.session_id AND s.reset_requested_at IS NOT NULL);
 -- name: AnalyticsEntry :one
 SELECT * FROM analytics_entry WHERE session_id=$1 AND id=$2;
 -- name: AnalyticsSetPhase :exec
@@ -151,21 +157,22 @@ WHERE NOT sqlc.arg(prompt_completed)::boolean OR NOT EXISTS (
 
 -- name: AnalyticsClaimDM :one
 WITH candidate AS (
-    SELECT n.id, s.created_by AS recipient_id, s.assigned_bot_id AS bot_id, s.task_id, t.public_id,
+    SELECT n.id, s.assigned_bot_id AS bot_id, s.task_id, t.public_id,
+           ARRAY(SELECT u.id FROM users u
+                 WHERE u.id IN (s.created_by, t.created_by) AND u.status = 'active' AND u.role <> 'bot')::uuid[] AS recipient_ids,
            CASE WHEN e.kind = 'error' THEN e.data->>'code' ELSE n.kind END::text AS notification
     FROM analytics_dm_outbox n
     JOIN analytics_entry e ON e.id = n.entry_id
     JOIN analytics_session s ON s.id = n.session_id
     JOIN task t ON t.id = s.task_id
     JOIN users b ON b.id = s.assigned_bot_id AND b.status = 'active' AND b.role = 'bot'
-    JOIN users u ON u.id = s.created_by AND u.status = 'active' AND u.role <> 'bot'
     WHERE s.assigned_bot_id = $1 AND s.reset_requested_at IS NULL AND n.available_at <= now()
       AND NOT EXISTS (SELECT 1 FROM analytics_dm_outbox p WHERE p.session_id = n.session_id AND p.id < n.id)
     ORDER BY n.id LIMIT 1 FOR UPDATE OF n SKIP LOCKED
 )
 UPDATE analytics_dm_outbox n SET available_at = now() + interval '30 seconds'
 FROM candidate c WHERE n.id = c.id
-RETURNING n.entry_id, c.notification AS kind, c.recipient_id, c.bot_id, c.task_id, c.public_id;
+RETURNING n.entry_id, c.notification AS kind, c.recipient_ids, c.bot_id, c.task_id, c.public_id;
 
 -- name: AnalyticsCompleteDM :exec
 DELETE FROM analytics_dm_outbox WHERE entry_id = $1;
@@ -180,11 +187,14 @@ SELECT pg_advisory_xact_lock(hashtextextended(sqlc.arg(bot_id)::uuid::text, 1095
 -- name: AnalyticsActivePool :one
 SELECT * FROM analytics_pool WHERE bot_id=$1 AND active;
 
--- name: AnalyticsPoolFreshRemainingMS :one
-SELECT (CASE WHEN report_sequence > 0 AND received_at IS NOT NULL THEN
+-- A null owner requests the active pool. An assigned run must only consult its own pool.
+-- name: AnalyticsPoolHeartbeat :one
+SELECT pool_id, active, report_sequence,
+    (CASE WHEN active AND report_sequence > 0 AND received_at IS NOT NULL THEN
     greatest(0, least(15000, floor(extract(epoch FROM (received_at + interval '15 seconds' - clock_timestamp())) * 1000)))
     ELSE 0 END)::bigint AS fresh_for_ms
-FROM analytics_pool WHERE bot_id=$1 AND active;
+FROM analytics_pool WHERE bot_id=sqlc.arg(bot_id)::uuid AND
+    CASE WHEN sqlc.narg(owner_pool)::uuid IS NULL THEN active ELSE pool_id=sqlc.narg(owner_pool)::uuid END;
 
 -- name: AnalyticsPoolSeen :one
 SELECT EXISTS (SELECT 1 FROM analytics_pool WHERE pool_id=$1);

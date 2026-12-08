@@ -120,7 +120,7 @@ describe('TaskListView', () => {
       } },
     })
     await flushPromises()
-    await wrapper.get('input[placeholder="Search by ID, title, description…"]').setValue('  remembered search  ')
+    await wrapper.get('input[aria-label="Search tasks"]').setValue('  remembered search  ')
     vi.advanceTimersByTime(300)
     await flushPromises()
     const filters = useTaskFilters()

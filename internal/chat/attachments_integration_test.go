@@ -13,6 +13,7 @@ import (
 	"image/jpeg"
 	"image/png"
 	"io"
+	"mime/multipart"
 	"net/http"
 	"net/http/httptest"
 	"sync"
@@ -20,8 +21,10 @@ import (
 
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5/pgxpool"
+	"github.com/minio/minio-go/v7"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"go.uber.org/zap"
 
 	"msgnr/internal/auth"
 	"msgnr/internal/config"
@@ -38,6 +41,7 @@ type integrationAttachmentStorage struct {
 	mu      sync.Mutex
 	objects map[string]integrationAttachmentObject
 	deleted []string
+	putErr  error
 }
 
 func newIntegrationAttachmentStorage() *integrationAttachmentStorage {
@@ -45,6 +49,9 @@ func newIntegrationAttachmentStorage() *integrationAttachmentStorage {
 }
 
 func (s *integrationAttachmentStorage) PutObject(_ context.Context, key string, body io.Reader, size int64, mimeType string) error {
+	if s.putErr != nil {
+		return fmt.Errorf("storage: put object %q: %w", key, s.putErr)
+	}
 	data, err := io.ReadAll(body)
 	if err != nil {
 		return err
@@ -124,6 +131,46 @@ func opaquePNGForThumbnailIntegrationTest(t *testing.T, width, height int) []byt
 	var output bytes.Buffer
 	require.NoError(t, png.Encode(&output, source))
 	return output.Bytes()
+}
+
+func TestIntegration_ChatAttachmentUpload_StorageErrors(t *testing.T) {
+	pool, _ := testdb.New(t)
+	userID, channelID := seedThumbnailIntegrationUserAndChannel(t, context.Background(), pool)
+	svc := NewService(pool, events.NewStore(pool))
+	h := NewHandler(svc, nil, &config.Config{})
+	h.log = zap.NewNop()
+
+	for _, tc := range []struct {
+		code    string
+		status  int
+		message string
+	}{
+		{minio.XMinioInvalidObjectName, http.StatusBadRequest, "The filename contains unsupported characters. Rename the file and try again."},
+		{minio.AccessDenied, http.StatusInternalServerError, "internal error"},
+	} {
+		t.Run(tc.code, func(t *testing.T) {
+			store := newIntegrationAttachmentStorage()
+			store.putErr = minio.ErrorResponse{Code: tc.code}
+			svc.ConfigureAttachments(store, 50)
+
+			var body bytes.Buffer
+			form := multipart.NewWriter(&body)
+			require.NoError(t, form.WriteField("conversation_id", channelID.String()))
+			file, err := form.CreateFormFile("file", "Test Results - [Выплаты].html")
+			require.NoError(t, err)
+			_, err = io.WriteString(file, "test")
+			require.NoError(t, err)
+			require.NoError(t, form.Close())
+			req := httptest.NewRequest(http.MethodPost, "/api/chat/attachments", &body)
+			req.Header.Set("Content-Type", form.FormDataContentType())
+			rec := httptest.NewRecorder()
+
+			h.chatAttachments(rec, req, auth.Principal{UserID: userID})
+
+			require.Equal(t, tc.status, rec.Code)
+			assert.JSONEq(t, fmt.Sprintf(`{"error":%q}`, tc.message), rec.Body.String())
+		})
+	}
 }
 
 func TestIntegration_MessageThumbnail_HandlerServesImmutableCachedImage(t *testing.T) {

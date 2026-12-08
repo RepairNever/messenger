@@ -119,12 +119,12 @@ func (s *Service) AdminStatus(ctx context.Context, actor uuid.UUID) (AdminSnapsh
 		if p.ReceivedAt != nil {
 			out.Worker.ReceivedAt = p.ReceivedAt
 			out.Worker.State = "stale"
-			freshForMS, err := queries.AnalyticsPoolFreshRemainingMS(ctx, bot)
+			heartbeat, err := queries.AnalyticsPoolHeartbeat(ctx, q.AnalyticsPoolHeartbeatParams{BotID: bot, OwnerPool: &p.PoolID})
 			if err != nil {
 				return out, err
 			}
-			out.Worker.FreshForMS = freshForMS
-			if freshForMS > 0 {
+			out.Worker.FreshForMS = heartbeat.FreshForMs
+			if heartbeat.FreshForMs > 0 {
 				out.Worker.State = "fresh"
 			}
 			if err = json.Unmarshal(p.Snapshot, &out.Pool); err != nil {
@@ -163,11 +163,11 @@ func (s *Service) confirmSlot(ctx context.Context, queries *q.Queries, r AdminRe
 	if pool.PoolID != *r.PoolID || pool.ReceivedAt == nil {
 		return ErrStaleTarget
 	}
-	freshForMS, err := queries.AnalyticsPoolFreshRemainingMS(ctx, bot)
+	heartbeat, err := queries.AnalyticsPoolHeartbeat(ctx, q.AnalyticsPoolHeartbeatParams{BotID: bot, OwnerPool: r.PoolID})
 	if err != nil {
 		return err
 	}
-	if freshForMS == 0 {
+	if heartbeat.FreshForMs == 0 {
 		return ErrStaleTarget
 	}
 	var status PoolSnapshot

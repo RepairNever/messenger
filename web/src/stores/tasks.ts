@@ -42,6 +42,7 @@ import {
   type CreateTaskPayload,
   type UpdateTaskPayload,
   type UpdateTaskTitlePayload,
+  type UpdateTaskDescriptionPayload,
 } from '@/services/http/tasksApi'
 import { useChatStore } from '@/stores/chat'
 import { userCustomStatusFromDto } from '@/types/userStatus'
@@ -185,6 +186,7 @@ export const useTasksStore = defineStore('tasks', () => {
     return {
       search: listParams.value.search,
       status_ids: listParams.value.status_ids,
+      creator_ids: listParams.value.creator_ids,
       prefixes: listParams.value.prefixes,
       include_subtasks: listParams.value.include_subtasks,
       field_filters: listParams.value.field_filters,
@@ -505,7 +507,7 @@ export const useTasksStore = defineStore('tasks', () => {
   async function updateTaskDescription(
     id: string,
     description: string | null,
-    options?: { forceSnapshot?: boolean },
+    options?: { forceSnapshot?: boolean; baseDescription?: string },
   ): Promise<Task> {
     tasksDescLog('updateTaskDescription:start', {
       id,
@@ -515,7 +517,8 @@ export const useTasksStore = defineStore('tasks', () => {
         ? descriptionSignature(selectedTask.value.description)
         : 'not-selected',
     })
-    const payload: { description: string | null; force_snapshot?: boolean } = { description }
+    const payload: UpdateTaskDescriptionPayload = { description }
+    if (options?.baseDescription !== undefined) payload.base_description = options.baseDescription
     if (options?.forceSnapshot) {
       payload.force_snapshot = true
     }

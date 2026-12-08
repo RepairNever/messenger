@@ -83,6 +83,12 @@ const router = createRouter({
       meta: { requiresAuth: true },
     },
     {
+      path: '/calendar',
+      name: 'calendar',
+      component: () => import('@/views/MainView.vue'),
+      meta: { requiresAuth: true },
+    },
+    {
       path: '/dayoffs',
       name: 'dayoffs',
       component: () => import('@/views/MainView.vue'),

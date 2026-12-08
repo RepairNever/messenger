@@ -31,6 +31,7 @@ import (
 )
 
 type flowEnv struct {
+	analytics            *analytics.Service
 	t                    *testing.T
 	pool                 *pgxpool.Pool
 	cfg                  *config.Config
@@ -63,6 +64,7 @@ func newFlow(t *testing.T) *flowEnv {
 	e.humanToken = pair.AccessToken
 	e.cfg = &config.Config{BotAPIEnabled: true, OpenSpecAnalyticsEnabled: true, OpenSpecAnalyticsBotUserID: e.bot.String(), BotAPIRateLimitRPS: 10000, BotAPIRateLimitBurst: 100000, BotAPIEventsMaxLimit: 500, BotAPIMaxWaitSeconds: 30, BotAPIMaxConcurrentPolls: 2}
 	svc := analytics.NewService(pool, e.cfg, log)
+	e.analytics = svc
 	handler := analytics.NewHandler(svc, authSvc)
 	e.tasks = tasks.NewService(pool, nil)
 	taskHandler := tasks.NewHandler(e.tasks, authSvc, log, 50, 50, 200)

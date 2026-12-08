@@ -4,7 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
-
+	"sync"
 	"time"
 	"unicode/utf8"
 
@@ -45,30 +45,42 @@ func directMessageKind(projection any, inputKind string, session q.AnalyticsSess
 	return ""
 }
 
-// RunDirectMessages drains accepted analytics events independently of the Kilo worker.
+// RunDirectMessages drains both task stages independently of the Kilo worker.
 func (s *Service) RunDirectMessages(ctx context.Context, messages *chat.Service, notifier chat.DMNotifier) {
 	bot, err := uuid.Parse(s.cfg.OpenSpecAnalyticsBotUserID)
 	if !s.cfg.OpenSpecAnalyticsEnabled || !s.cfg.BotAPIEnabled || err != nil || bot == uuid.Nil {
 		return
 	}
+	analyticsLog := s.log.With(zap.String("stage", "analytics"))
+	coderLog := s.log.With(zap.String("stage", "coder"))
+	sendAnalytics := func(ctx context.Context, job q.AnalyticsClaimDMRow) error {
+		err := deliverDirectMessage(ctx, messages, notifier, job)
+		if err == nil {
+			err = s.q.AnalyticsCompleteDM(ctx, job.EntryID)
+		}
+		if err != nil {
+			return fmt.Errorf("task %s entry %s: %w", job.PublicID, job.EntryID, err)
+		}
+		return nil
+	}
+	sendCoder := func(ctx context.Context, job q.CoderClaimDMRow) error {
+		err := deliverCoderDirectMessage(ctx, messages, notifier, job)
+		if err == nil {
+			err = s.q.CoderCompleteDM(ctx, job.ID)
+		}
+		if err != nil {
+			return fmt.Errorf("task %s run %s notification %d: %w", job.PublicID, job.RunID, job.ID, err)
+		}
+		return nil
+	}
 	poll := time.NewTicker(2 * time.Second)
 	defer poll.Stop()
 	for ctx.Err() == nil {
-		job, err := s.q.AnalyticsClaimDM(ctx, bot)
-		if err == nil {
-			attempt, cancel := context.WithTimeout(ctx, 15*time.Second)
-			err := deliverDirectMessage(attempt, messages, notifier, job)
-			if err == nil {
-				err = s.q.AnalyticsCompleteDM(attempt, job.EntryID)
-			}
-			cancel()
-			if err != nil && ctx.Err() == nil {
-				s.log.Warn("Analytics DM delivery will retry", zap.Stringer("entry", job.EntryID), zap.String("task", job.PublicID), zap.Error(err))
-			}
+		// Give each queue a turn even when the other has a backlog.
+		analytic := tryDirectMessage(ctx, bot, analyticsLog, s.q.AnalyticsClaimDM, sendAnalytics)
+		coder := tryDirectMessage(ctx, bot, coderLog, s.q.CoderClaimDM, sendCoder)
+		if analytic || coder {
 			continue
-		}
-		if !errors.Is(err, pgx.ErrNoRows) && ctx.Err() == nil {
-			s.log.Warn("Analytics DM lookup failed", zap.Error(err))
 		}
 		select {
 		case <-ctx.Done():
@@ -76,6 +88,27 @@ func (s *Service) RunDirectMessages(ctx context.Context, messages *chat.Service,
 		case <-poll.C:
 		}
 	}
+}
+
+func tryDirectMessage[T any](ctx context.Context, bot uuid.UUID, log *zap.Logger, claim func(context.Context, uuid.UUID) (T, error), send func(context.Context, T) error) bool {
+	job, err := claim(ctx, bot)
+	if err != nil {
+		if !errors.Is(err, pgx.ErrNoRows) && ctx.Err() == nil {
+			log.Warn("Task DM lookup failed", zap.Error(err))
+		}
+		return false
+	}
+	attempt, cancel := context.WithTimeout(ctx, 15*time.Second)
+	defer cancel()
+	if err := send(attempt, job); err != nil && ctx.Err() == nil {
+		log.Warn("Task DM delivery will retry", zap.Error(err))
+	}
+	return true
+}
+
+type taskDirectMessage struct {
+	bot, task                      uuid.UUID
+	publicID, clientID, href, text string
 }
 
 func deliverDirectMessage(ctx context.Context, messages *chat.Service, notifier chat.DMNotifier, job q.AnalyticsClaimDMRow) error {
@@ -92,7 +125,36 @@ func deliverDirectMessage(ctx context.Context, messages *chat.Service, notifier 
 	default:
 		return fmt.Errorf("unknown analytics notification kind %q", job.Kind)
 	}
-	conversation, err := messages.CreateOrOpenDirectMessage(ctx, job.BotID, job.RecipientID)
+	return sendTaskDirectMessages(ctx, messages, notifier, job.RecipientIds, taskDirectMessage{
+		bot: job.BotID, task: job.TaskID, publicID: job.PublicID,
+		clientID: "analytics:" + job.EntryID.String(), href: chat.TaskHref(job.PublicID), text: text,
+	})
+}
+
+func deliverCoderDirectMessage(ctx context.Context, messages *chat.Service, notifier chat.DMNotifier, job q.CoderClaimDMRow) error {
+	return sendTaskDirectMessages(ctx, messages, notifier, job.RecipientIds, taskDirectMessage{
+		bot: job.BotID, task: job.TaskID, publicID: job.PublicID,
+		clientID: fmt.Sprintf("coder:%s:%d", job.RunID, job.ID), href: chat.TaskHref(job.PublicID) + "#coder", text: job.Body,
+	})
+}
+
+func sendTaskDirectMessages(ctx context.Context, messages *chat.Service, notifier chat.DMNotifier, recipients []uuid.UUID, job taskDirectMessage) error {
+	// Give both chats the full claim deadline. Retrying the same client ID is safe in each chat.
+	var sends sync.WaitGroup
+	errs := make([]error, len(recipients))
+	for i, recipient := range recipients {
+		sends.Go(func() {
+			if err := job.sendTo(ctx, messages, notifier, recipient); err != nil {
+				errs[i] = fmt.Errorf("recipient %s: %w", recipient, err)
+			}
+		})
+	}
+	sends.Wait()
+	return errors.Join(errs...)
+}
+
+func (job taskDirectMessage) sendTo(ctx context.Context, messages *chat.Service, notifier chat.DMNotifier, recipient uuid.UUID) error {
+	conversation, err := messages.CreateOrOpenDirectMessage(ctx, job.bot, recipient)
 	if err != nil {
 		return err
 	}
@@ -101,15 +163,15 @@ func deliverDirectMessage(ctx context.Context, messages *chat.Service, notifier 
 	}
 	result, err := messages.SendMessage(ctx, chat.SendMessageParams{
 		ChannelID:   conversation.DM.ConversationID,
-		SenderID:    job.BotID,
-		ClientMsgID: "analytics:" + job.EntryID.String(),
-		Body:        job.PublicID + " — " + text,
+		SenderID:    job.bot,
+		ClientMsgID: job.clientID,
+		Body:        job.publicID + " — " + job.text,
 		Entities: []chat.MessageEntity{{
 			Kind:     chat.MessageEntityKindTask,
-			TargetID: job.TaskID,
-			Label:    job.PublicID,
-			Href:     chat.TaskHref(job.PublicID),
-			End:      int32(utf8.RuneCountInString(job.PublicID)),
+			TargetID: job.task,
+			Label:    job.publicID,
+			Href:     job.href,
+			End:      int32(utf8.RuneCountInString(job.publicID)),
 		}},
 	})
 	if err != nil {

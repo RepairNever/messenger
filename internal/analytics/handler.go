@@ -8,6 +8,7 @@ import (
 	"net/http"
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/google/uuid"
 	"msgnr/internal/auth"
@@ -27,6 +28,7 @@ func NewHandler(svc *Service, authSvc *auth.Service) *Handler {
 }
 func (h *Handler) RegisterRoutes(mux *http.ServeMux) {
 	mux.Handle("/api/features", h)
+	mux.Handle("/api/coder/tasks/", h)
 	mux.Handle("/api/analytics/sessions/", h)
 }
 func writeJSON(w http.ResponseWriter, status int, value any) {
@@ -37,6 +39,8 @@ func writeJSON(w http.ResponseWriter, status int, value any) {
 func writeError(w http.ResponseWriter, err error) {
 	status, code, message := 500, "internal_error", "Analytics request failed"
 	switch {
+	case errors.Is(err, ErrReportUnavailable):
+		status, code, message = http.StatusServiceUnavailable, "report_unavailable", err.Error()
 	case errors.Is(err, ErrBadRequest):
 		status, code, message = 400, "bad_request", err.Error()
 	case errors.Is(err, ErrForbidden):
@@ -45,6 +49,14 @@ func writeError(w http.ResponseWriter, err error) {
 		status, code, message = 403, "feature_disabled", err.Error()
 	case errors.Is(err, ErrNotFound):
 		status, code, message = 404, "not_found", err.Error()
+	case errors.Is(err, ErrCoderState):
+		status, code, message = 409, "coder_state_changed", err.Error()
+	case errors.Is(err, ErrCoderPoolRetired):
+		status, code, message = 409, "coder_pool_retired", err.Error()
+	case errors.Is(err, ErrCoderCatalog):
+		status, code, message = 409, "coder_catalog_unavailable", err.Error()
+	case errors.Is(err, ErrCoderCleanup):
+		status, code, message = 409, "coder_cleanup_unavailable", err.Error()
 	case errors.Is(err, ErrWorkspaceResetRequired):
 		status, code, message = 409, WorkspaceResetRequiredCode, err.Error()
 	case errors.Is(err, ErrResetPending):
@@ -108,6 +120,10 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	principal, err := h.verify(r.Context(), token)
 	if err != nil {
 		writeJSON(w, 401, map[string]string{"error": "Invalid or expired token", "code": "unauthorized"})
+		return
+	}
+	if strings.HasPrefix(r.URL.Path, "/api/coder/tasks/") {
+		h.coderTask(w, r, principal.UserID)
 		return
 	}
 	if r.URL.Path == "/api/features" {
@@ -227,6 +243,29 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	switch parts[1] {
+	case "report":
+		if r.Method != http.MethodGet {
+			methodNotAllowed(w, "GET")
+			return
+		}
+		entry, err := operationID(r.URL.Query().Get("entry_id"))
+		if err != nil {
+			writeError(w, err)
+			return
+		}
+		body, size, err := h.svc.OpenReport(r.Context(), id, entry)
+		if err != nil {
+			writeError(w, err)
+			return
+		}
+		defer body.Close()
+		_ = http.NewResponseController(w).SetWriteDeadline(time.Time{})
+		w.Header().Set("Cache-Control", "private, no-store")
+		w.Header().Set("X-Content-Type-Options", "nosniff")
+		w.Header().Set("Content-Type", "text/plain; charset=utf-8")
+		w.Header().Set("Content-Disposition", "attachment; filename=\"analytic-"+entry.String()+".txt\"")
+		w.Header().Set("Content-Length", strconv.FormatInt(size, 10))
+		_, _ = io.Copy(w, body)
 	case "entries":
 		if r.Method != http.MethodGet {
 			methodNotAllowed(w, "GET")

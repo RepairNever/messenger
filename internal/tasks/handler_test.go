@@ -3,6 +3,7 @@ package tasks
 import (
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"strings"
 	"testing"
 	"time"
@@ -30,6 +31,33 @@ func TestParseTaskFilterParams_IncludeSubtasks(t *testing.T) {
 		require.NoError(t, err)
 		assert.True(t, params.IncludeSubtasks)
 	})
+}
+
+func TestParseTaskFilterParams_Creators(t *testing.T) {
+	first, second := uuid.New(), uuid.New()
+	req := httptest.NewRequest(http.MethodGet, "/api/tasks?creator_id="+first.String()+"&creator_id="+second.String(), nil)
+	params, err := parseTaskFilterParams(req)
+	require.NoError(t, err)
+	assert.Equal(t, []uuid.UUID{first, second}, params.CreatorIDs)
+
+	req = httptest.NewRequest(http.MethodGet, "/api/tasks?creator_id="+first.String()+"&creator_id=invalid", nil)
+	_, err = parseTaskFilterParams(req)
+	require.ErrorContains(t, err, "invalid creator_id")
+}
+
+func TestParseTaskFilterParams_SearchDisplay(t *testing.T) {
+	parse := func(display string) (ListTasksParams, error) {
+		return parseTaskFilterParams(httptest.NewRequest(http.MethodGet, "/api/tasks?search_display="+url.QueryEscape(display), nil))
+	}
+	params, err := parse(`{"time_zone":"Europe/Istanbul","date_formats":["DD.MM.YYYY"],"number_query":"1.5"}`)
+	require.NoError(t, err)
+	assert.Equal(t, "Europe/Istanbul", params.SearchDisplay.TimeZone)
+	assert.Equal(t, []string{"DD.MM.YYYY"}, params.SearchDisplay.DateFormats)
+	assert.Equal(t, "1.5", params.SearchDisplay.NumberQuery)
+	_, err = parse(`{"time_zone":"missing/zone"}`)
+	require.ErrorContains(t, err, "time zone")
+	_, err = parse(`invalid`)
+	require.ErrorContains(t, err, "search_display")
 }
 
 func TestParseTaskFilterParams_DictionaryEnumFilters(t *testing.T) {

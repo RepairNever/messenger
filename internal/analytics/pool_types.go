@@ -20,6 +20,8 @@ type PoolSnapshot struct {
 	Resets    []PoolReset      `json:"resets"`
 }
 type PoolSlot struct {
+	Stage           string     `json:"stage,omitempty"`
+	TaskPublicID    string     `json:"task_public_id,omitempty"`
 	Slot            string     `json:"slot"`
 	Generation      *Sequence  `json:"generation"`
 	ControlRevision *Sequence  `json:"control_revision"`
@@ -39,6 +41,8 @@ type PoolSync struct {
 	Total     int    `json:"total"`
 }
 type PoolQueueEntry struct {
+	Stage        string     `json:"stage,omitempty"`
+	TaskPublicID string     `json:"task_public_id,omitempty"`
 	AnalysisID   string     `json:"analysis_id"`
 	AffinitySlot string     `json:"affinity_slot,omitempty"`
 	EnqueuedAt   *time.Time `json:"enqueued_at"`
@@ -101,7 +105,7 @@ func resetBlocker(code string) bool {
 func (s PoolSlot) valid() bool {
 	if !poolSlotID.MatchString(s.Slot) || s.Generation == nil || s.ControlRevision == nil ||
 		!oneOf(s.State, "free", "preparing", "busy", "waiting_user", "releasing", "recovering", "quarantined", "resetting") ||
-		(s.AnalysisID != "" && !validPoolID(s.AnalysisID)) || (s.Phase != "" && !knownPhase(s.Phase)) {
+		(s.AnalysisID != "" && !validPoolID(s.AnalysisID)) || !oneOf(s.Stage, "", "analytics", "coder") || (s.Phase != "" && !(s.Stage == "coder" && coderPhase(s.Phase)) && !knownPhase(s.Phase)) {
 		return false
 	}
 	if !(s.State == "resetting" && resetStep(s.Action)) && !oneOf(s.Action, "", "prepare", "turn", "validate", "publish", "release", "cleanup", "model_retry", "read_file", "edit_file", "write_file", "search_workspace", "shell_command", "apply_edits", "run_tool", "purge", "acknowledge") ||
@@ -129,7 +133,7 @@ func (s *PoolSnapshot) valid() bool {
 		return false
 	}
 	for _, entry := range s.Queue {
-		if !validPoolID(entry.AnalysisID) || (entry.AffinitySlot != "" && !poolSlotID.MatchString(entry.AffinitySlot)) ||
+		if !oneOf(entry.Stage, "", "analytics", "coder") || !validPoolID(entry.AnalysisID) || (entry.AffinitySlot != "" && !poolSlotID.MatchString(entry.AffinitySlot)) ||
 			!oneOf(entry.Reason, "ready", "earlier_eligible", "no_capacity", "all_drained", "quarantined", "affinity_out_of_capacity", "affinity_drained", "affinity_quarantined", "affinity_busy") {
 			return false
 		}

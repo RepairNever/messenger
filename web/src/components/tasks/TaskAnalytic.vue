@@ -72,6 +72,11 @@
                 <li v-for="question in summary(entry).open_questions" :key="question">{{ question }}</li>
               </ul>
             </template>
+            <template v-else-if="entry.kind === 'error' && entryDiagnostic(entry)">
+              <p class="whitespace-pre-wrap break-words">{{ entry.body }}</p>
+              <p v-if="verifiedPublication(entry)" class="mt-1 font-medium">Verified on master · {{ verifiedPublication(entry) }}</p>
+              <AnalyticErrorReport :session="entry.session_id" :entry="entry.id" :report="entryDiagnostic(entry)!" />
+            </template>
             <template v-else>
               <div v-if="entry.body" class="markdown-body" v-html="renderMarkdownToHtml(entry.body)" />
               <p v-if="entry.kind === 'input' && input(entry)?.kind === 'start'">
@@ -203,6 +208,8 @@ import { useWsStore } from '@/stores/ws'
 import { useAnalyticsStore } from '@/stores/analytics'
 import type { Entry, Input, Question, Summary } from '@/services/http/analyticsApi'
 import { renderMarkdownToHtml } from '@/utils/markdown'
+import { entryDiagnostic } from '@/services/http/analyticsApi'
+import AnalyticErrorReport from './AnalyticErrorReport.vue'
 import AnalyticCopyButton from './AnalyticCopyButton.vue'
 import AnalyticQuestion from './AnalyticQuestion.vue'
 import AnalyticSpinner from './AnalyticSpinner.vue'
@@ -369,6 +376,12 @@ function input(entry: Entry): Input | undefined {
 }
 function summary(entry: Entry) {
   return entry.data as Summary
+}
+const publicationCommits = computed(() => new Map(store.entries
+  .filter(e => e.kind === 'result' && e.input_id)
+  .map(e => [e.input_id, (e.data as { commit_sha?: string })?.commit_sha?.slice(0, 12)])))
+function verifiedPublication(entry: Entry) {
+  return (entry.data as { code?: string })?.code === 'publication_recovery' && publicationCommits.value.get(entry.input_id)
 }
 function entryMarkdown(entry: Entry | QuestionRow): string {
   if ('question' in entry) {

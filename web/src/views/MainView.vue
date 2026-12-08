@@ -84,6 +84,26 @@
           Documents
         </span>
       </div>
+      <div class="group relative">
+        <button
+          type="button"
+          class="flex h-10 w-10 items-center justify-center rounded-lg transition-colors"
+          :class="appMode === 'calendar' ? 'bg-sidebar-active text-white' : 'text-sidebar-textMuted hover:bg-sidebar-hover hover:text-sidebar-text'"
+          title="Calendar"
+          aria-label="Calendar"
+          data-testid="mode-calendar"
+          @click="router.push({ name: 'calendar' })"
+        >
+          <svg class="h-5 w-5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+            <rect x="3" y="5" width="18" height="16" rx="2" />
+            <path d="M7 3v4M17 3v4M3 10h18" />
+            <path d="M7 14h2m3 0h2" />
+          </svg>
+        </button>
+        <span class="pointer-events-none absolute left-12 top-1/2 -translate-y-1/2 whitespace-nowrap rounded border border-chat-border bg-chat-header px-2 py-1 text-xs text-gray-200 opacity-0 shadow-lg transition-opacity group-hover:opacity-100">
+          Calendar
+        </span>
+      </div>
       <div v-if="features.dayoffsEnabled" class="group relative">
         <button
           type="button"
@@ -162,6 +182,7 @@
           @open-parent="openDocument"
         />
       </template>
+      <CalendarShell v-else-if="appMode === 'calendar'" :sidebar-collapsed="sidebarCollapsed" :reconnecting="isReconnecting" />
       <DayoffsShell v-else :sidebar-collapsed="sidebarCollapsed" />
     </main>
     <PinnedDialogsHost />
@@ -834,6 +855,7 @@ const TaskTrackerShell = import.meta.env.MODE === 'test'
 const DocumentsShell = import.meta.env.MODE === 'test'
   ? createDocumentsShellStub()
   : defineAsyncComponent(() => import('@/components/documents/DocumentsShell.vue'))
+const CalendarShell = defineAsyncComponent(() => import('@/components/calendar/CalendarShell.vue'))
 const DayoffsShell = defineAsyncComponent(() => import('@/components/dayoffs/DayoffsShell.vue'))
 import { useCallStore } from '@/stores/call'
 
@@ -963,7 +985,8 @@ const taskTrackerBaseRouteName = computed<'tasks-list' | 'tasks-kanban'>(() => {
   if (route.name === 'tasks-kanban') return 'tasks-kanban'
   return lastTaskTrackerNonCardRoute.value
 })
-const appMode = computed<'chat' | 'task-tracker' | 'documents' | 'dayoffs' | 'admin'>(() => {
+const appMode = computed<'chat' | 'task-tracker' | 'documents' | 'dayoffs' | 'calendar' | 'admin'>(() => {
+  if (route.name === 'calendar') return 'calendar'
   if (route.name === 'admin') return 'admin'
   if (isTaskTrackerRoute.value) return 'task-tracker'
   if (isDocumentsRoute.value) return 'documents'

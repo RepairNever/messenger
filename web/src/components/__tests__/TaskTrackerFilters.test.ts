@@ -9,6 +9,7 @@ const filtersMock = {
   selectedStatusIds: ref<string[]>([]),
   selectedTemplateId: ref<string | null>(null),
   selectedAssigneeIds: ref<string[]>([]),
+  selectedCreatorIds: ref<string[]>([]),
   selectedDictionaryEnumCodes: ref<Record<string, string[]>>({}),
   createdFrom: ref(''),
   createdTo: ref(''),
@@ -35,7 +36,10 @@ const tasksStoreMock = reactive({
     },
   ],
   assigneeFieldIds: ['fld-assignee'],
-  users: [{ id: 'u-1', display_name: 'Ada', email: 'ada@example.com', avatar_url: '' }],
+  users: [
+    { id: 'u-1', display_name: 'Ada', email: 'ada@example.com', avatar_url: '' },
+    { id: 'u-2', display_name: 'Grace', email: 'grace@example.com', avatar_url: '' },
+  ],
   loadConfig: vi.fn(async () => { }),
   loadAllTemplateFields: vi.fn(async () => { }),
   loadUsers: vi.fn(async () => { }),
@@ -71,6 +75,7 @@ describe('TaskTrackerFilters', () => {
   beforeEach(() => {
     vi.useRealTimers()
     vi.clearAllMocks()
+    tasksStoreMock.assigneeFieldIds = ['fld-assignee']
     tasksStoreMock.activeFieldsFor.mockReset()
     tasksStoreMock.activeFieldsFor.mockReturnValue([{ id: 'fld-assignee', field_role: 'assignee', deleted_at: null }])
     tasksStoreMock.loadFilterableDictionaries.mockClear()
@@ -82,6 +87,7 @@ describe('TaskTrackerFilters', () => {
     filtersMock.selectedStatusIds.value = []
     filtersMock.selectedTemplateId.value = null
     filtersMock.selectedAssigneeIds.value = []
+    filtersMock.selectedCreatorIds.value = []
     filtersMock.selectedDictionaryEnumCodes.value = {}
     filtersMock.createdFrom.value = ''
     filtersMock.createdTo.value = ''
@@ -94,7 +100,7 @@ describe('TaskTrackerFilters', () => {
     return toggleLabel!.get('input[type="checkbox"]')
   }
 
-  it('emits normalized filter payload for search + status + template + assignee + subtasks', async () => {
+  it('combines creator with assignee and other task filters', async () => {
     vi.useFakeTimers()
     const wrapper = mount(TaskTrackerFilters, {
       props: {
@@ -110,8 +116,8 @@ describe('TaskTrackerFilters', () => {
     })
     await flushPromises()
 
-    await wrapper.get('input[placeholder="Search by ID, title, description…"]').setValue('  bug  ')
-    await wrapper.get('input[placeholder="Search by ID, title, description…"]').trigger('input')
+    await wrapper.get('input[aria-label="Search tasks"]').setValue('  bug  ')
+    await wrapper.get('input[aria-label="Search tasks"]').trigger('input')
     vi.advanceTimersByTime(300)
     await flushPromises()
 
@@ -132,6 +138,10 @@ describe('TaskTrackerFilters', () => {
     await assigneeChip!.trigger('click')
     await wrapper.get('input[type="checkbox"][value="u-1"]').setValue(true)
 
+    const creatorChip = wrapper.findAll('button.filter-chip').find(btn => btn.text() === 'Creator')
+    await creatorChip!.trigger('click')
+    await wrapper.get('input[type="checkbox"][value="u-2"]').setValue(true)
+
     const dictionaryChip = wrapper.findAll('button.filter-chip').find(btn => btn.text().includes('Priority'))
     expect(dictionaryChip).toBeTruthy()
     await dictionaryChip!.trigger('click')
@@ -147,6 +157,7 @@ describe('TaskTrackerFilters', () => {
     expect(latest).toEqual({
       search: 'bug',
       status_ids: ['st-1'],
+      creator_ids: ['u-2'],
       prefixes: ['BUG'],
       include_subtasks: true,
       created_from: '2026-05-01',
@@ -154,6 +165,34 @@ describe('TaskTrackerFilters', () => {
       field_filters: [{ field_definition_id: 'fld-assignee', user_ids: ['u-1'] }],
       dictionary_filters: [{ dictionary_id: 'dict-1', enum_codes: ['high', 'low'] }],
     })
+  })
+
+  it('searches, selects and clears multiple creators without a template or assignee field', async () => {
+    tasksStoreMock.assigneeFieldIds = []
+    filtersMock.filtersVisible.value = true
+    const wrapper = mount(TaskTrackerFilters, {
+      props: { templateFilter: null, total: 2 },
+      global: { stubs: { UserAvatar: true } },
+    })
+    await flushPromises()
+    const chip = wrapper.findAll('button.filter-chip').find(button => button.text() === 'Creator')!
+    await chip.trigger('click')
+    const search = wrapper.get('input[aria-label="Search creators"]')
+    await search.setValue('grac')
+    expect(wrapper.find('input[value="u-1"]').exists()).toBe(false)
+    await wrapper.get('input[value="u-2"]').setValue(true)
+    await search.setValue('')
+    await wrapper.get('input[value="u-1"]').setValue(true)
+
+    expect(chip.get('.filter-chip-count').text()).toBe('2')
+    expect(wrapper.get('button.toolbar-btn span').text()).toBe('1')
+    const changes = wrapper.emitted('filtersChange')!
+    expect(changes[changes.length - 1][0]).toMatchObject({ creator_ids: ['u-2', 'u-1'] })
+    await wrapper.findAll('button').find(button => button.text() === 'Clear all')!.trigger('click')
+    const cleared = wrapper.emitted('filtersChange')!
+    expect(cleared[cleared.length - 1][0]).toHaveProperty('creator_ids', undefined)
+    expect(chip.find('.filter-chip-count').exists()).toBe(false)
+    wrapper.unmount()
   })
 
   it('reacts to templateFilter prop changes', async () => {
@@ -206,7 +245,7 @@ describe('TaskTrackerFilters', () => {
     })
     await flushPromises()
     const initialEmissions = wrapper.emitted('filtersChange')!.length
-    await wrapper.get('input[placeholder="Search by ID, title, description…"]').setValue('  pending search  ')
+    await wrapper.get('input[aria-label="Search tasks"]').setValue('  pending search  ')
     await wrapper.setProps({ active: false })
     vi.advanceTimersByTime(300)
     await flushPromises()
@@ -245,9 +284,9 @@ describe('TaskTrackerFilters', () => {
     expect(assigneeChip).toBeTruthy()
     await assigneeChip!.trigger('click')
 
-    const assigneeDropdown = wrapper.get('.dropdown-menu--assignee')
+    const assigneeDropdown = wrapper.get('.dropdown-menu--user')
     expect(assigneeDropdown.classes()).toContain('dropdown-menu--tall')
-    expect(wrapper.find('.assignee-dropdown-list').exists()).toBe(true)
+    expect(wrapper.find('.user-dropdown-list').exists()).toBe(true)
 
     const dictionaryChip = wrapper.findAll('button.filter-chip').find(btn => btn.text().includes('Priority'))
     expect(dictionaryChip).toBeTruthy()
@@ -286,7 +325,7 @@ describe('TaskTrackerFilters', () => {
     const assigneeChip = wrapper.findAll('button.filter-chip').find(btn => btn.text().includes('Assignee'))
     expect(assigneeChip).toBeTruthy()
     await assigneeChip!.trigger('click')
-    expect(wrapper.find('.dropdown-menu--assignee').exists()).toBe(true)
+    expect(wrapper.find('.dropdown-menu--user').exists()).toBe(true)
   })
 
   it('counts and clears the show subtasks toggle as an active filter', async () => {

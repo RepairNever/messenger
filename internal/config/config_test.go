@@ -103,3 +103,16 @@ func TestDayoffsDefaultsAndEnv(t *testing.T) {
 	require.NoError(t, err)
 	assert.True(t, cfg.DayoffsEnabled)
 }
+
+func TestUserCalendarsDefaultsAndEnv(t *testing.T) {
+	t.Chdir(t.TempDir())
+	t.Setenv("USER_CALENDARS_ENABLED", "")
+	require.NoError(t, os.Unsetenv("USER_CALENDARS_ENABLED"))
+	cfg, err := Load()
+	require.NoError(t, err)
+	assert.False(t, cfg.UserCalendarsEnabled)
+	t.Setenv("USER_CALENDARS_ENABLED", "true")
+	cfg, err = Load()
+	require.NoError(t, err)
+	assert.True(t, cfg.UserCalendarsEnabled)
+}

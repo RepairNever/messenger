@@ -3,6 +3,7 @@ import { createAuthenticatedClient } from './client'
 
 const http = createAuthenticatedClient()
 export interface FeatureFlags {
+  user_calendars?: boolean
   dayoffs?: boolean
   openspec_analytics: boolean
   analytics_api_version: number
@@ -64,6 +65,16 @@ export interface Entry {
   body: string
   data: unknown
   created_at: string
+}
+export interface AnalyticDiagnostic {
+  preview: string
+  sha256?: string
+  size?: number
+}
+export function entryDiagnostic(entry: Entry): AnalyticDiagnostic | undefined {
+  if (entry.kind !== 'error' || !entry.data || typeof entry.data !== 'object') return
+  const value = (entry.data as { diagnostic?: AnalyticDiagnostic }).diagnostic
+  return typeof value?.preview === 'string' ? value : undefined
 }
 export interface QuestionItem {
   question: string
@@ -175,6 +186,11 @@ export function apiGetAnalysis(id: string): Promise<SessionSnapshot> {
 }
 export function apiGetAnalysisEntries(id: string, after: string): Promise<EntryPage> {
   return request(() => http.get(`${path(id)}/entries`, { params: { after_seq: after, limit: 100 } }))
+}
+export function apiGetAnalyticReport(session: string, entry: string, signal: AbortSignal): Promise<Blob> {
+  return request(() => http.get(path(session) + '/report', {
+    params: { entry_id: entry }, responseType: 'blob', timeout: 0, signal,
+  }))
 }
 export function apiSubmitAnalysisInput(id: string, input: InputRequest): Promise<InputReceipt> {
   return request(() => http.post(`${path(id)}/inputs`, input))

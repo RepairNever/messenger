@@ -1420,6 +1420,155 @@ func TestIntegration_TaskChangeHistoryDebouncesDescriptionEdits(t *testing.T) {
 	assert.JSONEq(t, `"fourth edit"`, string(historyRows[2].after))
 }
 
+func TestIntegration_TaskDescriptionHistoryOnlyRecordsSourceDifferences(t *testing.T) {
+	pool, _ := testdb.New(t)
+	ctx := context.Background()
+	svc := tasks.NewService(pool, nil)
+	actor := seedUser(t, ctx, pool)
+	tpl := seedTemplate(t, ctx, svc, "DIF", actor)
+	status := seedStatus(t, ctx, svc, actor)
+	source := "* one\r\n* two"
+	created, err := svc.CreateTask(ctx, tasks.CreateTaskParams{
+		TemplateID: tpl.ID, Title: "source differences", StatusID: status.ID, ActorID: actor, Description: &source,
+	})
+	require.NoError(t, err)
+	rowsForDescription := func() int {
+		t.Helper()
+		var n int
+		require.NoError(t, pool.QueryRow(ctx, `SELECT count(*) FROM task_change_history
+			WHERE task_id = $1 AND field_key = 'description'`, created.ID).Scan(&n))
+		return n
+	}
+	submit := func(value string) tasks.TaskResponse {
+		t.Helper()
+		got, err := svc.UpdateTaskDescription(ctx, created.ID, tasks.UpdateTaskDescriptionParams{Description: &value, ActorID: actor})
+		require.NoError(t, err)
+		return got
+	}
+
+	equivalent := "  * one\n* two  "
+	assert.Equal(t, created.UpdatedAt, submit(equivalent).UpdatedAt)
+	full := tasks.UpdateTaskParams{Title: created.Title, StatusID: status.ID, ActorID: actor, Description: &equivalent}
+	same, err := svc.UpdateTask(ctx, created.ID, full)
+	require.NoError(t, err)
+	assert.Equal(t, created.UpdatedAt, same.UpdatedAt)
+	full.Title = "renamed"
+	renamed, err := svc.UpdateTask(ctx, created.ID, full)
+	require.NoError(t, err)
+	require.Equal(t, &source, renamed.Description)
+	require.Equal(t, 0, rowsForDescription())
+
+	edited := "- one\n- two"
+	submit(edited)
+	require.Equal(t, 1, rowsForDescription())
+	_, err = svc.UpdateTask(ctx, created.ID, full)
+	require.NoError(t, err)
+	require.Equal(t, 0, rowsForDescription())
+
+	submit(edited)
+	_, err = pool.Exec(ctx, `UPDATE task_change_history SET created_at = now() - interval '11 seconds'
+		WHERE task_id = $1 AND field_key = 'description'`, created.ID)
+	require.NoError(t, err)
+	page, err := svc.ListTaskChangeHistory(ctx, created.ID, "", 50)
+	require.NoError(t, err)
+	var visibleID uuid.UUID
+	for _, item := range page.Items {
+		if item.FieldKey == "description" {
+			visibleID = item.ID
+			assert.JSONEq(t, `"* one\n* two"`, string(item.BeforeValue))
+			assert.JSONEq(t, `"- one\n- two"`, string(item.AfterValue))
+		}
+	}
+	require.NotEqual(t, uuid.Nil, visibleID)
+	reverted := submit(source)
+	require.Equal(t, 2, rowsForDescription())
+	var originalAfter string
+	require.NoError(t, pool.QueryRow(ctx, `SELECT after_value #>> '{}' FROM task_change_history WHERE id = $1`, visibleID).Scan(&originalAfter))
+	assert.Equal(t, edited, originalAfter)
+
+	// A delayed autosave cannot replace another editor's acknowledged source.
+	stale := tasks.UpdateTaskDescriptionParams{Description: &edited, BaseDescription: &edited, ActorID: actor}
+	_, err = svc.UpdateTaskDescription(ctx, created.ID, stale)
+	var conflict *tasks.TaskDescriptionConflictError
+	require.ErrorAs(t, err, &conflict)
+	assert.Equal(t, &source, conflict.LatestDescription)
+	stale.Description = &equivalent
+	duplicate, err := svc.UpdateTaskDescription(ctx, created.ID, stale)
+	require.NoError(t, err)
+	assert.Equal(t, reverted.UpdatedAt, duplicate.UpdatedAt)
+	assert.Equal(t, 2, rowsForDescription())
+}
+
+func TestIntegration_TaskDescriptionHistoryConcurrentIdenticalSaves(t *testing.T) {
+	pool, _ := testdb.New(t)
+	ctx := context.Background()
+	svc := tasks.NewService(pool, nil)
+	actor, other := seedUser(t, ctx, pool), seedUser(t, ctx, pool)
+	tpl := seedTemplate(t, ctx, svc, "SIM", actor)
+	status := seedStatus(t, ctx, svc, actor)
+	field, err := svc.CreateField(ctx, tasks.CreateFieldParams{
+		TemplateID: tpl.ID, Code: "priority", Name: "Priority", Type: "text", SortOrder: 1,
+	})
+	require.NoError(t, err)
+	created, err := svc.CreateTask(ctx, tasks.CreateTaskParams{
+		TemplateID: tpl.ID, Title: "simultaneous edits", StatusID: status.ID, ActorID: actor,
+		FieldValues: []tasks.FieldValueInput{{FieldDefinitionID: field.ID, ValueText: strPtr("low")}},
+	})
+	require.NoError(t, err)
+
+	// Hold the row until all writers reach it. The batch and individual writes
+	// must compare both the description and the field after acquiring this lock.
+	lock, err := pool.Begin(ctx)
+	require.NoError(t, err)
+	defer lock.Rollback(ctx)
+	_, err = lock.Exec(ctx, `SELECT id FROM task WHERE id = $1 FOR UPDATE`, created.ID)
+	require.NoError(t, err)
+	edited := "**bold**"
+	results := make(chan error, 3)
+	go func() {
+		_, err := svc.UpdateTaskDescription(ctx, created.ID, tasks.UpdateTaskDescriptionParams{Description: &edited, ActorID: actor})
+		results <- err
+	}()
+	go func() {
+		_, err := svc.UpdateTask(ctx, created.ID, tasks.UpdateTaskParams{
+			Title: created.Title, StatusID: status.ID, Description: &edited, ActorID: other,
+			FieldValues: []tasks.FieldValueInput{{FieldDefinitionID: field.ID, ValueText: strPtr("high")}},
+		})
+		results <- err
+	}()
+	go func() {
+		_, err := svc.UpdateTaskFieldValue(ctx, created.ID, field.ID, tasks.UpdateTaskFieldValueParams{ValueText: strPtr("high"), ActorID: actor})
+		results <- err
+	}()
+	require.Eventually(t, func() bool {
+		// Inspect waiters on the lock holder so the test also works with a
+		// four-connection pool. Refresh PostgreSQL's transaction-local stats.
+		if _, err := lock.Exec(ctx, `SELECT pg_stat_clear_snapshot()`); err != nil {
+			return false
+		}
+		var waiters int
+		err := lock.QueryRow(ctx, `SELECT count(*) FROM pg_stat_activity WHERE datname = current_database() AND wait_event_type = 'Lock'`).Scan(&waiters)
+		return err == nil && waiters == 3
+	}, 5*time.Second, 10*time.Millisecond)
+	require.NoError(t, lock.Commit(ctx))
+	require.NoError(t, <-results)
+	require.NoError(t, <-results)
+	require.NoError(t, <-results)
+
+	var total int
+	var before, after json.RawMessage
+	require.NoError(t, pool.QueryRow(ctx, `SELECT count(*) OVER (), before_value, after_value FROM task_change_history
+		WHERE task_id = $1 AND field_key = 'description'`, created.ID).Scan(&total, &before, &after))
+	assert.Equal(t, 1, total)
+	assert.JSONEq(t, "null", string(before))
+	assert.JSONEq(t, `"**bold**"`, string(after))
+	require.NoError(t, pool.QueryRow(ctx, `SELECT count(*) OVER (), before_value, after_value FROM task_change_history
+		WHERE task_id = $1 AND field_key = $2`, created.ID, "field:"+field.ID.String()).Scan(&total, &before, &after))
+	assert.Equal(t, 1, total)
+	assert.JSONEq(t, `"low"`, string(before))
+	assert.JSONEq(t, `"high"`, string(after))
+}
+
 func TestIntegration_Task_UpdateDescriptionOnly_NoopKeepsAuditAndHistoryStable(t *testing.T) {
 	pool, _ := testdb.New(t)
 	ctx := context.Background()
@@ -1855,6 +2004,53 @@ func TestIntegration_Task_UpdateFieldValues_ReplaceAll(t *testing.T) {
 	assert.Equal(t, f1.ID, updated.FieldValues[0].FieldDefinitionID)
 	require.NotNil(t, updated.FieldValues[0].ValueText)
 	assert.Equal(t, "new_value1", *updated.FieldValues[0].ValueText)
+}
+
+func TestIntegration_Task_MultiUserFieldsAcceptUnresolvedStrings(t *testing.T) {
+	pool, _ := testdb.New(t)
+	ctx := context.Background()
+	svc := tasks.NewService(pool, nil)
+	actor := seedUser(t, ctx, pool)
+	tpl := seedTemplate(t, ctx, svc, "IDS", actor)
+	status := seedStatus(t, ctx, svc, actor)
+	field, err := svc.CreateField(ctx, tasks.CreateFieldParams{
+		TemplateID: tpl.ID, Code: "reviewers", Name: "Reviewers", Type: "users", SortOrder: 1,
+	})
+	require.NoError(t, err)
+	initial := json.RawMessage(fmt.Sprintf(`[%q,"unknown reviewer",%q]`, actor, actor.URN()))
+	task, err := svc.CreateTask(ctx, tasks.CreateTaskParams{
+		TemplateID: tpl.ID, StatusID: status.ID, ActorID: actor, Title: "Review",
+		FieldValues: []tasks.FieldValueInput{{FieldDefinitionID: field.ID, ValueJSON: initial}},
+	})
+	require.NoError(t, err)
+	require.Len(t, task.FieldValues, 1)
+	require.JSONEq(t, string(initial), string(task.FieldValues[0].ValueJSON))
+
+	replacement := json.RawMessage(`["external reviewer","external reviewer"]`)
+	updated, err := svc.UpdateTask(ctx, task.ID, tasks.UpdateTaskParams{
+		ActorID: actor, StatusID: status.ID, Title: "Edited",
+		FieldValues: []tasks.FieldValueInput{{FieldDefinitionID: field.ID, ValueJSON: replacement}},
+	})
+	require.NoError(t, err)
+	require.Len(t, updated.FieldValues, 1)
+	require.JSONEq(t, string(replacement), string(updated.FieldValues[0].ValueJSON))
+
+	patched, err := svc.UpdateTaskFieldValue(ctx, task.ID, field.ID, tasks.UpdateTaskFieldValueParams{
+		ActorID: actor, ValueJSON: initial,
+	})
+	require.NoError(t, err)
+	require.JSONEq(t, string(initial), string(patched.ValueJSON))
+	for _, query := range []string{"unknown reviewer", "Test User"} {
+		results, err := svc.ListTasks(ctx, tasks.ListTasksParams{Search: query})
+		require.NoError(t, err)
+		require.Equal(t, []uuid.UUID{task.ID}, taskIDs(results.Tasks))
+	}
+	for _, bad := range []string{`[null]`, `[42]`, `{}`} {
+		_, err := svc.UpdateTaskFieldValue(ctx, task.ID, field.ID, tasks.UpdateTaskFieldValueParams{
+			ActorID: actor, ValueJSON: json.RawMessage(bad),
+		})
+		require.ErrorIs(t, err, tasks.ErrBadRequest)
+	}
 }
 
 func TestIntegration_Task_UpdateSystemFields_NoopKeepsAuditStableAndIgnoresFieldOrder(t *testing.T) {
@@ -3105,29 +3301,43 @@ func TestIntegration_ListTasksGrouped_FilterParity(t *testing.T) {
 	ctx := context.Background()
 	svc := tasks.NewService(pool, nil)
 	actor := seedUser(t, ctx, pool)
+	secondCreator := seedUser(t, ctx, pool)
+	otherCreator := seedUser(t, ctx, pool)
 	tplA := seedTemplate(t, ctx, svc, "GFA", actor)
 	tplB := seedTemplate(t, ctx, svc, "GFB", actor)
 	st := seedStatus(t, ctx, svc, actor)
 
-	seedTask(t, ctx, svc, tplA.ID, st.ID, actor, "needle on A")
+	first := seedTask(t, ctx, svc, tplA.ID, st.ID, actor, "needle on A")
+	second := seedTask(t, ctx, svc, tplA.ID, st.ID, secondCreator, "needle by second creator")
+	seedTask(t, ctx, svc, tplA.ID, st.ID, otherCreator, "needle by other creator")
 	seedTask(t, ctx, svc, tplA.ID, st.ID, actor, "other on A")
 	seedTask(t, ctx, svc, tplB.ID, st.ID, actor, "needle on B")
 
-	resp, err := svc.ListTasksGrouped(ctx, tasks.ListTasksParams{
-		Search:   "needle",
-		Prefixes: []string{"GFA"},
-	}, 50)
+	filters := tasks.ListTasksParams{
+		Search:     "needle",
+		Prefixes:   []string{"GFA"},
+		CreatorIDs: []uuid.UUID{actor, secondCreator},
+	}
+	flat, err := svc.ListTasks(ctx, filters)
 	require.NoError(t, err)
-	assert.Equal(t, 1, resp.GrandTotal)
-	assert.Equal(t, 1, resp.GroupsByStatus[st.ID.String()].Total)
+	assert.Equal(t, 2, flat.GrandTotal)
+	require.Len(t, flat.Tasks, 2)
+	wantIDs := []uuid.UUID{first.ID, second.ID}
+	assert.ElementsMatch(t, wantIDs, []uuid.UUID{flat.Tasks[0].ID, flat.Tasks[1].ID})
 
-	portion, err := svc.ListTasksStatusPortion(ctx, tasks.ListTasksParams{
-		Search:   "needle",
-		Prefixes: []string{"GFA"},
-	}, st.ID, 0, 50)
+	grouped, err := svc.ListTasksGrouped(ctx, filters, 1)
 	require.NoError(t, err)
-	assert.Equal(t, 1, portion.Total)
-	assert.Len(t, portion.Items, 1)
+	assert.Equal(t, 2, grouped.GrandTotal)
+	bucket := grouped.GroupsByStatus[st.ID.String()]
+	assert.Equal(t, 2, bucket.Total)
+	require.Len(t, bucket.Items, 1)
+
+	portion, err := svc.ListTasksStatusPortion(ctx, filters, st.ID, 1, 1)
+	require.NoError(t, err)
+	assert.Equal(t, 2, portion.Total)
+	require.Len(t, portion.Items, 1)
+	assert.False(t, portion.HasMore)
+	assert.ElementsMatch(t, wantIDs, []uuid.UUID{bucket.Items[0].ID, portion.Items[0].ID})
 }
 
 func TestIntegration_ListTasks_HidesSubtasksByDefault(t *testing.T) {
@@ -3559,7 +3769,7 @@ func TestIntegration_Subtask_AssigneeUsersIncludedInStoredOrder(t *testing.T) {
 
 	parent := seedTask(t, ctx, svc, tpl.ID, status.ID, actor, "Parent")
 	assigneesJSON := json.RawMessage(fmt.Sprintf(`["%s","%s","%s"]`, second, third, first))
-	_, err = svc.CreateTask(ctx, tasks.CreateTaskParams{
+	child, err := svc.CreateTask(ctx, tasks.CreateTaskParams{
 		TemplateID:   tpl.ID,
 		ParentTaskID: uuidPtr(parent.ID),
 		Title:        "Multi-assigned child",
@@ -3569,6 +3779,10 @@ func TestIntegration_Subtask_AssigneeUsersIncludedInStoredOrder(t *testing.T) {
 			{FieldDefinitionID: field.ID, ValueJSON: assigneesJSON},
 		},
 	})
+	require.NoError(t, err)
+	// Historical unresolved entries can coexist with valid assignees.
+	_, err = pool.Exec(ctx, `UPDATE task_field_value SET value_json = '["unresolved",42]'::jsonb || value_json
+		WHERE task_id = $1 AND field_definition_id = $2`, child.ID, field.ID)
 	require.NoError(t, err)
 
 	resp, err := svc.GetTask(ctx, parent.ID)

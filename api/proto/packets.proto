@@ -119,6 +119,8 @@ enum TaskDescriptionCollabMessageKind {
   TASK_DESCRIPTION_COLLAB_MESSAGE_KIND_UNSPECIFIED = 0;
   TASK_DESCRIPTION_COLLAB_MESSAGE_KIND_SYNC = 1;
   TASK_DESCRIPTION_COLLAB_MESSAGE_KIND_AWARENESS = 2;
+  // Server-only snapshot of the connections currently viewing the task.
+  TASK_DESCRIPTION_COLLAB_MESSAGE_KIND_MEMBERS = 3;
 }
 
 enum DocumentContentCollabMessageKind {
@@ -846,6 +848,9 @@ message SetNotificationLevelResponse {
 
 message TaskDescriptionCollabSubscribeRequest {
   string task_id = 1;
+  // Set to "" on the initial request to negotiate a server-selected snapshot.
+  optional string seed_token = 2;
+  bytes seed_snapshot = 3;
 }
 
 message TaskDescriptionCollabSubscribeResponse {
@@ -853,6 +858,9 @@ message TaskDescriptionCollabSubscribeResponse {
   string persisted_markdown = 2;
   int32 subscriber_count = 3;
   bytes room_snapshot = 4;
+  optional bool can_initialize = 5;
+  // A ready subscriber can propose the first snapshot for this room and saved revision.
+  string seed_token = 6;
 }
 
 message TaskDescriptionCollabUnsubscribeRequest {
@@ -863,6 +871,8 @@ message TaskDescriptionCollabMessage {
   string task_id = 1;
   TaskDescriptionCollabMessageKind kind = 2;
   bytes payload = 3;
+  // MEMBERS only. One authenticated user ID per open connection.
+  repeated string session_user_ids = 4;
 }
 
 message DocumentContentCollabSubscribeRequest {

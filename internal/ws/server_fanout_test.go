@@ -797,9 +797,9 @@ func TestTaskCollabRecipientsScopedByTask(t *testing.T) {
 	chB := make(chan outboundMsg, 1)
 	chC := make(chan outboundMsg, 1)
 
-	srv.joinTaskCollabRoom("task-1", chA)
-	srv.joinTaskCollabRoom("task-1", chB)
-	srv.joinTaskCollabRoom("task-2", chC)
+	srv.joinCollabRoom(collabEntityTask, "task-1", chA, "user-chA")
+	srv.joinCollabRoom(collabEntityTask, "task-1", chB, "user-chB")
+	srv.joinCollabRoom(collabEntityTask, "task-2", chC, "user-chC")
 
 	recipients := srv.taskCollabRecipients("task-1", chA)
 	require.Len(t, recipients, 1)
@@ -812,9 +812,9 @@ func TestTaskCollabCleanupRemovesSessionFromAllRooms(t *testing.T) {
 	srv := newTestServer(nil)
 	ch := make(chan outboundMsg, 1)
 
-	srv.joinTaskCollabRoom("task-1", ch)
-	srv.joinTaskCollabRoom("task-2", ch)
-	srv.joinCollabRoom(collabEntityDocument, "doc-1", ch)
+	srv.joinCollabRoom(collabEntityTask, "task-1", ch, "user-ch")
+	srv.joinCollabRoom(collabEntityTask, "task-2", ch, "user-ch")
+	srv.joinCollabRoom(collabEntityDocument, "doc-1", ch, "")
 	assert.True(t, srv.isTaskCollabSubscribed("task-1", ch))
 	assert.True(t, srv.isTaskCollabSubscribed("task-2", ch))
 	assert.True(t, srv.isCollabSubscribed(collabEntityDocument, "doc-1", ch))
@@ -829,13 +829,124 @@ func TestTaskCollabCleanupRemovesSessionFromAllRooms(t *testing.T) {
 	assert.Nil(t, srv.collabRooms[collabRoomKey(collabEntityDocument, "doc-1")])
 }
 
+func TestTaskCollabMembersFollowConnectionsAndTransferInitialization(t *testing.T) {
+	srv := newTestServer(nil)
+	first := make(chan outboundMsg, 8)
+	otherTab := make(chan outboundMsg, 8)
+	anotherUser := make(chan outboundMsg, 8)
+	otherTask := make(chan outboundMsg, 8)
+	checkMembers := func(ch chan outboundMsg, task string, ids ...string) {
+		t.Helper()
+		require.NotEmpty(t, ch)
+		msg := (<-ch).env.GetTaskDescriptionCollabMessage()
+		require.Equal(t, task, msg.GetTaskId())
+		require.Equal(t, packetspb.TaskDescriptionCollabMessageKind_TASK_DESCRIPTION_COLLAB_MESSAGE_KIND_MEMBERS, msg.GetKind())
+		require.ElementsMatch(t, ids, msg.GetSessionUserIds())
+	}
+	srv.taskCollabSubscribeResponse("other-task", otherTask, "C", "", nil)
+	checkMembers(otherTask, "other-task", "C")
+	require.True(t, srv.taskCollabSubscribeResponse("task", first, "A", "", nil).GetCanInitialize())
+	checkMembers(first, "task", "A")
+	require.False(t, srv.taskCollabSubscribeResponse("task", otherTab, "A", "", nil).GetCanInitialize())
+	checkMembers(first, "task", "A", "A")
+	checkMembers(otherTab, "task", "A", "A")
+	srv.taskCollabSubscribeResponse("task", anotherUser, "B", "", nil)
+	for _, ch := range []chan outboundMsg{first, otherTab, anotherUser} {
+		checkMembers(ch, "task", "A", "A", "B")
+	}
+	srv.removeCollabSession(anotherUser)
+	checkMembers(first, "task", "A", "A")
+	checkMembers(otherTab, "task", "A", "A")
+	srv.leaveTaskCollabRoom("task", first)
+	checkMembers(otherTab, "task", "A")
+	require.True(t, srv.taskCollabSubscribeResponse("task", otherTab, "A", "", nil).GetCanInitialize())
+	checkMembers(otherTab, "task", "A")
+	require.Empty(t, otherTask)
+	require.Empty(t, first)
+	require.Empty(t, anotherUser)
+}
+
+func TestTaskCollabReadyViewerInitializesWhileFirstTabStaysOpen(t *testing.T) {
+	srv := newTestServer(nil)
+	first, me := make(chan outboundMsg, 16), make(chan outboundMsg, 16)
+	iz, otherTab := make(chan outboundMsg, 16), make(chan outboundMsg, 16)
+	subscribe := func(ch chan outboundMsg, user, token string, snapshot []byte) *packetspb.TaskDescriptionCollabSubscribeResponse {
+		return srv.taskCollabSubscribeResponse("task", ch, user, "saved text", &packetspb.TaskDescriptionCollabSubscribeRequest{
+			SeedToken: &token, SeedSnapshot: snapshot,
+		})
+	}
+	subscribe(first, "mm", "", nil) // This tab stays connected and never publishes content.
+	mine := subscribe(me, "me", "", nil)
+	theirs := subscribe(iz, "iz", "", nil)
+	require.Equal(t, int32(4), subscribe(otherTab, "mm", "", nil).GetSubscriberCount())
+	require.NotEmpty(t, mine.GetSeedToken())
+	require.Equal(t, mine.GetSeedToken(), theirs.GetSeedToken())
+
+	winner := subscribe(me, "me", mine.GetSeedToken(), []byte{1, 2, 3})
+	late := subscribe(iz, "iz", theirs.GetSeedToken(), []byte{4, 5, 6})
+	require.Equal(t, []byte{1, 2, 3}, winner.GetRoomSnapshot())
+	require.Equal(t, winner.GetRoomSnapshot(), late.GetRoomSnapshot())
+	require.Empty(t, winner.GetSeedToken())
+	require.Equal(t, winner.GetRoomSnapshot(), subscribe(first, "mm", "", nil).GetRoomSnapshot())
+	for _, ch := range []chan outboundMsg{first, me, iz, otherTab} {
+		var snapshots [][]byte
+		for len(ch) > 0 {
+			msg := (<-ch).env.GetTaskDescriptionCollabMessage()
+			if msg.GetKind() == packetspb.TaskDescriptionCollabMessageKind_TASK_DESCRIPTION_COLLAB_MESSAGE_KIND_SYNC {
+				kind, snapshot, ok := decodeTaskCollabSyncFrame(msg.GetPayload())
+				require.True(t, ok)
+				require.Equal(t, taskCollabSyncFrameTypeStateUpdate, kind)
+				snapshots = append(snapshots, snapshot)
+			}
+		}
+		require.Equal(t, [][]byte{winner.GetRoomSnapshot()}, snapshots)
+	}
+}
+
+func TestTaskCollabSeedMatchesRoomAndSavedDescription(t *testing.T) {
+	srv := newTestServer(nil)
+	ch := make(chan outboundMsg, 32)
+	subscribe := func(markdown, token string, snapshot []byte) *packetspb.TaskDescriptionCollabSubscribeResponse {
+		return srv.taskCollabSubscribeResponse("task", ch, "user", markdown, &packetspb.TaskDescriptionCollabSubscribeRequest{
+			SeedToken: &token, SeedSnapshot: snapshot,
+		})
+	}
+	token := subscribe("old", "", nil).GetSeedToken()
+	require.NotEmpty(t, token)
+	revised := subscribe("new", token, []byte{1, 2, 3})
+	require.Empty(t, revised.GetRoomSnapshot())
+	require.NotEqual(t, token, revised.GetSeedToken())
+	require.Empty(t, subscribe("new", revised.GetSeedToken(), []byte{0, 0}).GetRoomSnapshot())
+	srv.leaveTaskCollabRoom("task", ch)
+	recreated := subscribe("new", revised.GetSeedToken(), []byte{1, 2, 3})
+	require.Empty(t, recreated.GetRoomSnapshot())
+	require.NotEqual(t, revised.GetSeedToken(), recreated.GetSeedToken())
+	require.True(t, srv.setTaskCollabRoomSnapshot("task", ch, []byte{4, 5, 6}))
+	require.Equal(t, []byte{4, 5, 6}, subscribe("new", recreated.GetSeedToken(), []byte{1, 2, 3}).GetRoomSnapshot())
+}
+
+func TestTaskCollabLegacyInitializerRemainsExclusive(t *testing.T) {
+	srv := newTestServer(nil)
+	legacy := make(chan outboundMsg, 16)
+	capable := make(chan outboundMsg, 16)
+	token := ""
+	req := &packetspb.TaskDescriptionCollabSubscribeRequest{SeedToken: &token}
+	require.NotEmpty(t, srv.taskCollabSubscribeResponse("task", capable, "a", "saved", req).GetSeedToken())
+	require.False(t, srv.taskCollabSubscribeResponse("task", legacy, "b", "saved", nil).GetCanInitialize())
+	srv.leaveTaskCollabRoom("task", capable)
+	require.True(t, srv.taskCollabSubscribeResponse("task", legacy, "b", "saved", nil).GetCanInitialize())
+	require.Empty(t, srv.taskCollabSubscribeResponse("task", capable, "a", "saved", req).GetSeedToken())
+	srv.leaveTaskCollabRoom("task", legacy)
+	require.NotEmpty(t, srv.taskCollabSubscribeResponse("task", capable, "a", "saved", req).GetSeedToken())
+}
+
 func TestTaskCollabSubscribeResponseIncludesSubscriberCount(t *testing.T) {
 	srv := newTestServer(nil)
 	chA := make(chan outboundMsg, 1)
 	chB := make(chan outboundMsg, 1)
 
-	first := srv.taskCollabSubscribeResponse("task-1", chA, "aabb")
-	second := srv.taskCollabSubscribeResponse("task-1", chB, "aabb")
+	first := srv.taskCollabSubscribeResponse("task-1", chA, "user-chA", "aabb", nil)
+	second := srv.taskCollabSubscribeResponse("task-1", chB, "user-chB", "aabb", nil)
 
 	assert.Equal(t, int32(1), first.GetSubscriberCount())
 	assert.Equal(t, int32(2), second.GetSubscriberCount())
@@ -846,11 +957,14 @@ func TestTaskCollabSubscribeResponseIncludesSubscriberCount(t *testing.T) {
 func TestTaskCollabSubscribeResponseIncludesRoomSnapshot(t *testing.T) {
 	srv := newTestServer(nil)
 	ch := make(chan outboundMsg, 1)
-	srv.joinTaskCollabRoom("task-1", ch)
+	srv.joinCollabRoom(collabEntityTask, "task-1", ch, "user-ch")
+	require.True(t, srv.setTaskCollabRoomSnapshot("task-1", ch, []byte{0, 0}))
+	require.True(t, srv.taskCollabSubscribeResponse("task-1", ch, "user-ch", "aabb", nil).GetCanInitialize())
 	ok := srv.setTaskCollabRoomSnapshot("task-1", ch, []byte{9, 8, 7})
+	require.True(t, srv.setTaskCollabRoomSnapshot("task-1", ch, []byte{0, 0}))
 
 	assert.True(t, ok)
-	resp := srv.taskCollabSubscribeResponse("task-1", ch, "aabb")
+	resp := srv.taskCollabSubscribeResponse("task-1", ch, "user-ch", "aabb", nil)
 
 	assert.Equal(t, []byte{9, 8, 7}, resp.GetRoomSnapshot())
 	assert.Equal(t, int32(1), resp.GetSubscriberCount())
@@ -870,7 +984,7 @@ func TestDocumentCollabSubscribeResponseIncludesRoomSnapshot(t *testing.T) {
 	srv := newTestServer(nil)
 	ch := make(chan outboundMsg, 1)
 
-	srv.joinCollabRoom(collabEntityDocument, "doc-1", ch)
+	srv.joinCollabRoom(collabEntityDocument, "doc-1", ch, "")
 	ok := srv.setDocumentCollabRoomSnapshot("doc-1", ch, []byte{4, 5, 6})
 
 	assert.True(t, ok)

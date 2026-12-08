@@ -1,4 +1,5 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest'
+import { taskSearchDisplay } from '@/services/http/taskSearchDisplay'
 
 const getMock = vi.fn()
 const postMock = vi.fn()
@@ -20,6 +21,16 @@ describe('tasksApi task list queries', () => {
     patchMock.mockReset()
   })
 
+  it('sends the browser date order, clock format and localized numeric query', () => {
+    const us = taskSearchDisplay('07/02/2026, 01:15 AM', 'en-US', 'America/New_York')
+    expect(us.time_zone).toBe('America/New_York')
+    expect(us.datetime_formats).toContain('MM"/"DD"/"YYYY", "HH12":"MI" "AM')
+    expect(taskSearchDisplay('02/07/2026', 'en-GB').date_formats).toContain('DD"/"MM"/"YYYY')
+    expect(taskSearchDisplay('1.234,56', 'de-DE').number_query).toBe('1234.56')
+    expect(taskSearchDisplay('١٥٫٥', 'ar-EG').number_query).toBe('15.5')
+    expect(taskSearchDisplay('needs review', 'en-US').datetime_formats).toEqual([])
+  })
+
   it('serializes list mode params for GET /api/tasks', async () => {
     getMock.mockResolvedValueOnce({ data: { groups: [], grand_total: 0 } })
     const { tasksListTasks } = await import('@/services/http/tasksApi')
@@ -27,6 +38,7 @@ describe('tasksApi task list queries', () => {
     await tasksListTasks({
       search: 'abc',
       status_ids: ['status-1'],
+      creator_ids: ['u-1', 'u-2'],
       prefixes: ['BUG'],
       created_from: '2026-05-01',
       created_to: '2026-05-03',
@@ -41,6 +53,8 @@ describe('tasksApi task list queries', () => {
     expect(url).toBe('/api/tasks')
     const query = String((config.params as URLSearchParams).toString())
     expect(query).toContain('search=abc')
+    expect(JSON.parse(config.params.get('search_display')).time_zone).toBe(Intl.DateTimeFormat().resolvedOptions().timeZone)
+    expect(config.params.getAll('creator_id')).toEqual(['u-1', 'u-2'])
     expect(query).toContain('status_id=status-1')
     expect(query).toContain('prefix=BUG')
     expect(query).toContain('created_from=2026-05-01')

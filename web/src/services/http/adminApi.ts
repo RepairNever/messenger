@@ -209,6 +209,8 @@ export interface AnalyticsPoolSlot {
   state: 'free' | 'preparing' | 'busy' | 'waiting_user' | 'releasing' | 'recovering' | 'quarantined' | 'resetting'
   state_since: string | null
   analysis_id?: string
+  stage?: string
+  task_public_id?: string
   phase?: string
   action?: string
   error_code?: string
@@ -245,7 +247,7 @@ export interface AnalyticsAdminSnapshot {
     capacity: number
     available: number
     slots: AnalyticsPoolSlot[]
-    queue: { analysis_id: string; affinity_slot?: string; enqueued_at: string | null; reason: string }[]
+    queue: { analysis_id: string; stage?: string; task_public_id?: string; affinity_slot?: string; enqueued_at: string | null; reason: string }[]
     resets: AnalyticsPoolReset[]
   } | null
   analyses: AnalyticsAnalysis[]

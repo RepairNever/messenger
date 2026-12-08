@@ -206,7 +206,7 @@ func (s *Service) projectUpdate(ctx context.Context, queries *q.Queries, session
 		value = v
 	case "error":
 		var v Error
-		if err := strictData(request.Data, &v); err != nil || strings.TrimSpace(v.Code) == "" {
+		if err := strictData(request.Data, &v); err != nil || strings.TrimSpace(v.Code) == "" || !validDiagnostic(v.Diagnostic) {
 			return nil, nil, ErrBadRequest
 		}
 		if v.ResumePhase != nil && (!knownPhase(*v.ResumePhase) || *v.ResumePhase == "completed" || *v.ResumePhase == "cancelled" || *v.ResumePhase == "failed") {

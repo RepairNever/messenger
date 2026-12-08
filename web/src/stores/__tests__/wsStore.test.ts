@@ -34,7 +34,7 @@ class MockWebSocket {
   }
 }
 
-function makeServerHelloEnvelope(acceptedCapabilities: FeatureCapability[] = []): ArrayBuffer {
+function makeServerHelloEnvelope(acceptedCapabilities: FeatureCapability[] = [], maxEnvelopeBytes?: number): ArrayBuffer {
   const env = create(EnvelopeSchema, {
     requestId: '1',
     protocolVersion: 1,
@@ -44,6 +44,7 @@ function makeServerHelloEnvelope(acceptedCapabilities: FeatureCapability[] = [])
         server: 'msgnr',
         protocolVersion: 1,
         acceptedCapabilities,
+        rateLimitPolicy: maxEnvelopeBytes ? { maxEnvelopeBytes } : undefined,
       },
     },
   })
@@ -753,7 +754,7 @@ describe('wsStore state machine', () => {
   it('routes protocol error envelopes to the registered callback with request id', () => {
     const store = useWsStore()
     const onProtocolError = vi.fn()
-    store.onProtocolError(onProtocolError)
+    const unsubscribe = store.onProtocolError(onProtocolError)
 
     store.connect('/ws')
     mockSocket.simulateOpen()
@@ -764,6 +765,9 @@ describe('wsStore state machine', () => {
       code: ErrorCode.CALL_NOT_ACTIVE,
       message: 'call is not active',
     }))
+    unsubscribe()
+    mockSocket.simulateMessage(makeErrorEnvelope(ErrorCode.CALL_NOT_ACTIVE, 'call is not active'))
+    expect(onProtocolError).toHaveBeenCalledTimes(1)
   })
 
   it('sends listActiveCallMembersRequest envelopes and resolves the matching response', async () => {
@@ -877,12 +881,30 @@ describe('wsStore state machine', () => {
     const secondLast = fromBinary(EnvelopeSchema, mockSocket.sent[mockSocket.sent.length - 2])
     const last = fromBinary(EnvelopeSchema, mockSocket.sent[mockSocket.sent.length - 1])
     expect(secondLast.payload.case).toBe('taskDescriptionCollabSubscribeRequest')
-    expect(secondLast.payload.value).toEqual(expect.objectContaining({ taskId: 'task-1' }))
+    expect(secondLast.payload.value).toEqual(expect.objectContaining({ taskId: 'task-1', seedToken: '' }))
     expect(last.payload.case).toBe('taskDescriptionCollabMessage')
     expect(last.payload.value).toEqual(expect.objectContaining({
       taskId: 'task-1',
       kind: TaskDescriptionCollabMessageKind.SYNC,
     }))
+
+    const snapshot = new Uint8Array([1, 2, 3])
+    store.sendTaskDescriptionCollabSubscribe('task-1', { token: 'current-room', snapshot })
+    const proposal = fromBinary(EnvelopeSchema, mockSocket.sent[mockSocket.sent.length - 1])
+    expect(proposal.payload.case).toBe('taskDescriptionCollabSubscribeRequest')
+    expect(proposal.payload.value).toEqual(expect.objectContaining({ taskId: 'task-1', seedToken: 'current-room', seedSnapshot: snapshot }))
+  })
+
+  it('keeps an oversized task proposal off the socket and can open another task', () => {
+    const store = useWsStore()
+    store.connect('/ws')
+    mockSocket.simulateOpen()
+    mockSocket.simulateMessage(makeServerHelloEnvelope([], 256))
+    const count = mockSocket.sent.length
+    expect(store.sendTaskDescriptionCollabSubscribe('big', { token: 'room', snapshot: new Uint8Array(250) })).toBeNull()
+    expect(mockSocket.sent).toHaveLength(count)
+    store.sendTaskDescriptionCollabSubscribe('other')
+    expect(mockSocket.sent).toHaveLength(count + 1)
   })
 
   it('routes task collab subscribe response and relay message callbacks', () => {

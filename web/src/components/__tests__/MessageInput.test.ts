@@ -283,6 +283,22 @@ describe('MessageInput', () => {
     expect(wrapper.text()).toContain('photo.png')
   })
 
+  it('shows the upload error from the server in the composer', async () => {
+    const message = 'The filename contains unsupported characters. Rename the file and try again.'
+    vi.mocked(uploadChatAttachment).mockRejectedValueOnce(new Error(message))
+    const wrapper = mount(MessageInput, {
+      props: { channelName: 'general', conversationId: 'channel-1' },
+    })
+    await waitForComposer(wrapper)
+
+    const input = wrapper.get('input[type="file"]')
+    Object.defineProperty(input.element, 'files', { value: [new File(['test'], 'report.html')] })
+    await input.trigger('change')
+    await flushAll()
+
+    expect(wrapper.text()).toContain(message)
+  })
+
   it('disables plaintext-only composer features in encrypted DMs', async () => {
     const wrapper = mount(MessageInput, {
       props: {

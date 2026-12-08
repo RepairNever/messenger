@@ -1,6 +1,7 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import type { Router } from 'vue-router'
 import { handleMarkdownLinkClick, isSafeMessageUrl, openMarkdownLink, resolveMarkdownLinkTarget } from '@/utils/linkNavigation'
+import { renderMessageBodyWithEntities } from '@/utils/renderMessageEntities'
 
 const platformMocks = vi.hoisted(() => ({
   getPlatformOrNull: vi.fn(),
@@ -71,6 +72,17 @@ describe('linkNavigation', () => {
 
     expect(router.push).toHaveBeenCalledWith('/tasks/demo')
     expect(window.open).not.toHaveBeenCalled()
+  })
+
+  it('opens a Coder notification at the Coder panel', () => {
+    const router = createRouterMock()
+    const bubble = document.createElement('div')
+    bubble.innerHTML = renderMessageBodyWithEntities('DEV-123 — Coder paused.', [
+      { kind: 'task', targetId: 'task-1', label: 'DEV-123', href: '/tasks/dev-123#coder', start: 0, end: 7 },
+    ])
+    bubble.addEventListener('click', event => handleMarkdownLinkClick(event, router))
+    bubble.querySelector('a')!.click()
+    expect(router.push).toHaveBeenCalledWith('/tasks/dev-123#coder')
   })
 
   it('delegates attachment links to the provided callback', async () => {

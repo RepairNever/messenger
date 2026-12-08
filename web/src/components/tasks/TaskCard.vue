@@ -98,10 +98,10 @@
     </div>
 
     <!-- Body -->
-    <div ref="taskBodyRef" class="flex-1 overflow-y-auto px-6 py-4 space-y-5">
+    <div ref="taskBodyRef" class="flex-1 overflow-y-auto px-6 pb-4 space-y-5">
 
       <!-- Status row -->
-      <div class="flex items-center gap-6 flex-wrap">
+      <div class="flex items-center gap-6 flex-wrap pt-4">
         <div>
           <div class="field-label">Status</div>
           <select
@@ -362,20 +362,27 @@
           <span>Description</span>
           <span v-if="descriptionSaving" class="text-[11px] text-gray-500 normal-case tracking-normal">Saving...</span>
         </div>
+        <p v-if="collaboratorNames.length" class="mb-2 break-words text-xs text-app-muted" role="status" data-testid="task-active-collaborators">
+          active collaborators ({{ collaboratorNames.length }}): {{ collaboratorNames.join(', ') }}
+        </p>
         <TaskDescriptionEditor
-          v-if="taskDescriptionDoc"
+          v-if="taskDescriptionDoc && !taskDescriptionCollabError"
           :key="descriptionEditorRenderKey"
-          v-model="descriptionDraft"
+          :model-value="descriptionDraft"
+          @update:model-value="descriptionAutosave?.display($event)"
+          @local-edit="descriptionAutosave?.edit($event)"
           owner-kind="task"
           :owner-id="task.id"
           :collab-doc="taskDescriptionDoc"
           :collab-provider="taskDescriptionProvider"
           :allow-local-draft-seed="taskDescriptionAllowLocalDraftSeed"
+          :has-synced-content="descriptionCollab.hasSyncedContent.value"
+          :waiting-for-initial-sync="descriptionCollab.waitingForInitialSync.value"
           :collab-has-remote-peers="taskDescriptionHasRemotePeers"
           :collab-user="collabUser"
           :force-local-sync-token="descriptionForceLocalSyncToken"
           placeholder="Description"
-          @blur="flushDescriptionNow"
+          @blur="descriptionAutosave?.flush()"
         />
         <AttachmentMarkdownContent
           v-else-if="descriptionDraft"
@@ -386,9 +393,23 @@
         <p v-if="descriptionSaveError" class="text-xs text-amber-300 mt-2">
           {{ descriptionSaveError }}
         </p>
+        <div v-if="descriptionAutosave?.state.conflict" class="mt-2 text-sm text-app-warning" role="alert">
+          Another editor saved a different description.
+          <details class="my-1">
+            <summary class="cursor-pointer">View saved version</summary>
+            <pre class="whitespace-pre-wrap">{{ descriptionAutosave.state.conflict.saved || 'Empty description' }}</pre>
+          </details>
+          <button type="button" class="underline" @click="descriptionAutosave.saveCurrentVersion()">Save my version</button>
+        </div>
         <p v-if="taskDescriptionCollabError" class="text-xs text-amber-300 mt-1">
           {{ taskDescriptionCollabError }}
         </p>
+        <details v-if="recoveredDescriptionDraft !== null" class="mt-2 text-xs text-app-secondaryText">
+          <summary class="cursor-pointer">Your unsaved description before reconnecting</summary>
+          <textarea v-if="recoveredDescriptionDraft" :value="recoveredDescriptionDraft" readonly
+            aria-label="Your unsaved description before reconnecting" class="mt-1 w-full rounded bg-chat-input p-2" />
+          <p v-else>Your draft had an empty description.</p>
+        </details>
       </div>
 
       <!-- Attachments -->
@@ -437,6 +458,7 @@
       </div>
 
       <TaskAnalytic v-if="analyticsStore.enabled" :key="task.id" :task-id="task.id" :task-key="task.public_id" />
+      <TaskCoder v-if="analyticsStore.enabled" :key="'coder-' + task.id" :task-id="task.id" :task-key="task.public_id" />
 
       <!-- Comments -->
       <div class="border-t border-chat-border pt-4">
@@ -646,7 +668,7 @@
 </template>
 
 <script setup lang="ts">
-import { computed, nextTick, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue'
+import { computed, nextTick, onBeforeUnmount, onMounted, reactive, ref, shallowRef, watch } from 'vue'
 import {
   TasksApiConflictError,
   type TaskAssigneeSummary,
@@ -660,6 +682,7 @@ import { useTasksStore } from '@/stores/tasks'
 import { useChatStore } from '@/stores/chat'
 import { useAuthStore } from '@/stores/auth'
 import { buildFieldValues, missingRequiredFields } from '@/composables/useTaskFieldValues'
+import { createTaskDescriptionAutosave } from '@/composables/taskDescriptionAutosave'
 import { useTaskDescriptionCollab, type TaskDescriptionCollabUser } from '@/composables/useTaskDescriptionCollab'
 import AttachmentMarkdownContent from '@/components/AttachmentMarkdownContent.vue'
 import { getPlatformOrNull, initPlatform } from '@/platform'
@@ -681,6 +704,7 @@ import TaskFieldInput from './TaskFieldInput.vue'
 import TaskAttachments from './TaskAttachments.vue'
 import TaskComments from './TaskComments.vue'
 import TaskAnalytic from './TaskAnalytic.vue'
+import TaskCoder from './TaskCoder.vue'
 import { useAnalyticsStore } from '@/stores/analytics'
 import TaskChangeHistory from './TaskChangeHistory.vue'
 import UserAvatar from '../UserAvatar.vue'
@@ -713,11 +737,11 @@ const viewStatusId = ref('')
 const fieldSaving = reactive<Record<string, boolean>>({})
 const inlineValues = reactive<Record<string, unknown>>({})
 const fieldRequiredErrors = reactive<Record<string, boolean>>({})
-const descriptionDraft = ref('')
-const descriptionSaving = ref(false)
-const descriptionSaveError = ref('')
-const lastSavedDescription = ref<string | null>(null)
-const hydratingDescription = ref(false)
+const descriptionAutosave = shallowRef<ReturnType<typeof createTaskDescriptionAutosave>>()
+const descriptionDraft = computed(() => descriptionAutosave.value?.state.markdown ?? '')
+const recoveredDescriptionDraft = ref<string | null>(null)
+const descriptionSaving = computed(() => descriptionAutosave.value?.state.saving ?? false)
+const descriptionSaveError = computed(() => descriptionAutosave.value?.state.error ?? '')
 const descriptionHistoryModalOpen = ref(false)
 const descriptionHistoryLoading = ref(false)
 const descriptionHistoryError = ref('')
@@ -730,10 +754,6 @@ const descriptionEditorRenderKey = ref(0)
 const descriptionForceLocalSyncToken = ref(0)
 const exportingPdf = ref(false)
 const taskBodyRef = ref<HTMLElement | null>(null)
-let descriptionDebounceTimer: ReturnType<typeof setTimeout> | null = null
-let descriptionMaxFlushTimer: ReturnType<typeof setTimeout> | null = null
-let descriptionRetryTimer: ReturnType<typeof setTimeout> | null = null
-let descriptionRetryDelayMs = 1000
 const DEBUG_TASK_CARD_DESC = import.meta.env.DEV
 
 const task = computed(() => tasksStore.selectedTask)
@@ -763,12 +783,36 @@ const collabUser = computed<TaskDescriptionCollabUser | null>(() => {
 const descriptionCollab = useTaskDescriptionCollab({
   taskId: collabTaskId,
   user: collabUser,
+  onRoomReplaced(persisted) {
+    const current = descriptionAutosave.value
+    if (current?.state.dirty && current.state.markdown !== persisted) {
+      recoveredDescriptionDraft.value = current.state.markdown
+    }
+    current?.discard()
+    resetDescriptionDraft(persisted)
+  },
 })
 const taskDescriptionDoc = computed(() => descriptionCollab.doc.value)
 const taskDescriptionProvider = computed(() => descriptionCollab.provider.value)
 const taskDescriptionCollabError = computed(() => descriptionCollab.subscribeError.value)
 const taskDescriptionAllowLocalDraftSeed = computed(() => descriptionCollab.allowLocalDraftSeed.value)
 const taskDescriptionHasRemotePeers = computed(() => descriptionCollab.hasRemotePeers.value)
+const collaboratorNames = computed(() => {
+  const sessions = new Map<string, number>()
+  for (const id of descriptionCollab.sessionUserIds.value ?? []) {
+    sessions.set(id, (sessions.get(id) ?? 0) + 1)
+  }
+  const me = authStore.user?.id
+  const others = [...sessions.keys()].filter(id => id !== me)
+  const name = (id: string) => userSummaryFor(id).displayName
+  others.sort((a, b) => name(a).localeCompare(name(b)) || a.localeCompare(b))
+  const ids = me && sessions.has(me) ? [me, ...others] : others
+  return ids.map(id => {
+    const label = id === me ? 'me' : name(id)
+    const count = sessions.get(id)!
+    return count > 1 ? `${label} (${count} sessions)` : label
+  })
+})
 
 const creatorUser = computed(() => userSummaryFor(task.value?.created_by ?? ''))
 const updaterUser = computed(() => userSummaryFor(task.value?.updated_by ?? ''))
@@ -1100,9 +1144,11 @@ async function saveTitle() {
   }
 }
 
-function normalizeDescription(value: string): string | null {
-  const trimmed = value.trim()
-  return trimmed === '' ? null : trimmed
+function resetDescriptionDraft(source: string) {
+  const id = task.value?.id
+  descriptionAutosave.value = id
+    ? createTaskDescriptionAutosave(source, (markdown, baseDescription) => tasksStore.updateTaskDescription(id, markdown, { baseDescription }))
+    : undefined
 }
 
 function exportTitleValue(): string {
@@ -1147,112 +1193,6 @@ async function exportTaskPdf() {
   } finally {
     exportingPdf.value = false
   }
-}
-
-function clearDescriptionTimers() {
-  if (descriptionDebounceTimer) {
-    clearTimeout(descriptionDebounceTimer)
-    descriptionDebounceTimer = null
-  }
-  if (descriptionMaxFlushTimer) {
-    clearTimeout(descriptionMaxFlushTimer)
-    descriptionMaxFlushTimer = null
-  }
-}
-
-async function persistDescription(taskID: string, source: string, force = false) {
-  const normalized = normalizeDescription(source)
-  descLog('persist:start', {
-    taskID,
-    force,
-    source: markdownSignature(source),
-    normalized: normalized === null ? 'null' : markdownSignature(normalized),
-    lastSaved: lastSavedDescription.value === null ? 'null' : markdownSignature(lastSavedDescription.value),
-    isSaving: descriptionSaving.value,
-  })
-  if (normalized === lastSavedDescription.value) {
-    descLog('persist:skip-unchanged', { taskID })
-    return
-  }
-  if (descriptionSaving.value) return
-
-  descriptionSaving.value = true
-  try {
-    await tasksStore.updateTaskDescription(taskID, normalized)
-    if (task.value?.id === taskID) {
-      lastSavedDescription.value = normalized
-      descriptionSaveError.value = ''
-      if (descriptionRetryTimer) {
-        clearTimeout(descriptionRetryTimer)
-        descriptionRetryTimer = null
-      }
-      descriptionRetryDelayMs = 1000
-      descLog('persist:success', {
-        taskID,
-        saved: normalized === null ? 'null' : markdownSignature(normalized),
-      })
-    }
-  } catch (e) {
-    if (task.value?.id === taskID) {
-      descriptionSaveError.value = (e instanceof Error ? e.message : 'Failed to save description') + '. Retrying...'
-      descLog('persist:error', {
-        taskID,
-        error: e instanceof Error ? e.message : 'unknown',
-        retryDelayMs: descriptionRetryDelayMs,
-      })
-      if (!descriptionRetryTimer) {
-        const retryTaskID = taskID
-        descriptionRetryTimer = setTimeout(() => {
-          descriptionRetryTimer = null
-          descLog('persist:retry-fire', {
-            taskID: retryTaskID,
-            draft: markdownSignature(descriptionDraft.value),
-          })
-          void persistDescription(retryTaskID, descriptionDraft.value, true)
-          descriptionRetryDelayMs = Math.min(descriptionRetryDelayMs * 2, 15000)
-        }, descriptionRetryDelayMs)
-      }
-    }
-  } finally {
-    descriptionSaving.value = false
-  }
-}
-
-function scheduleDescriptionAutosave() {
-  if (!task.value) return
-  const taskID = task.value.id
-  descLog('autosave:schedule', {
-    taskID,
-    draft: markdownSignature(descriptionDraft.value),
-  })
-  if (descriptionDebounceTimer) {
-    clearTimeout(descriptionDebounceTimer)
-  }
-  descriptionDebounceTimer = setTimeout(() => {
-    descriptionDebounceTimer = null
-    void persistDescription(taskID, descriptionDraft.value)
-  }, 800)
-
-  if (!descriptionMaxFlushTimer) {
-    descriptionMaxFlushTimer = setTimeout(() => {
-      descriptionMaxFlushTimer = null
-      if (descriptionDebounceTimer) {
-        clearTimeout(descriptionDebounceTimer)
-        descriptionDebounceTimer = null
-      }
-      void persistDescription(taskID, descriptionDraft.value, true)
-    }, 10_000)
-  }
-}
-
-function flushDescriptionNow() {
-  if (!task.value) return
-  descLog('autosave:flushNow', {
-    taskID: task.value.id,
-    draft: markdownSignature(descriptionDraft.value),
-  })
-  clearDescriptionTimers()
-  void persistDescription(task.value.id, descriptionDraft.value, true)
 }
 
 async function onViewStatusChange() {
@@ -1374,7 +1314,7 @@ function userSummaryFor(userId: string): { id: string; displayName: string; avat
   const user = tasksStore.users.find(candidate => candidate.id === userId)
   return {
     id: userId,
-    displayName: user?.display_name?.trim() || userId || 'Unknown user',
+    displayName: user?.display_name?.trim() || user?.email?.trim() || userId || 'Unknown user',
     avatarUrl: user?.avatar_url ?? '',
     customStatus: userCustomStatusFromDto(user?.custom_status),
   }
@@ -1458,10 +1398,8 @@ async function applyDescriptionRestore() {
     await tasksStore.selectTask(currentTaskID, true)
     descriptionCollab.restart?.()
     const refreshedDescription = tasksStore.selectedTask?.description ?? restoreValue
-    hydratingDescription.value = true
-    descriptionDraft.value = refreshedDescription ?? ''
-    lastSavedDescription.value = normalizeDescription(descriptionDraft.value)
-    hydratingDescription.value = false
+    descriptionAutosave.value?.discard()
+    resetDescriptionDraft(refreshedDescription ?? '')
     descriptionForceLocalSyncToken.value += 1
     descriptionEditorRenderKey.value += 1
     forceCloseDescriptionHistoryModal()
@@ -1477,9 +1415,7 @@ function formatDatetime(v: string): string {
 }
 
 function handleBeforeUnload() {
-  if (!task.value) return
-  clearDescriptionTimers()
-  void persistDescription(task.value.id, descriptionDraft.value, true)
+  void descriptionAutosave.value?.flush()
 }
 
 watch(() => task.value?.id, (_nextTaskID, prevTaskID) => {
@@ -1488,10 +1424,7 @@ watch(() => task.value?.id, (_nextTaskID, prevTaskID) => {
     nextTaskID: task.value?.id ?? null,
     selectedDescription: task.value?.description ? markdownSignature(task.value.description) : 'null',
   })
-  if (prevTaskID) {
-    clearDescriptionTimers()
-    void persistDescription(prevTaskID, descriptionDraft.value, true)
-  }
+  descriptionAutosave.value?.close()
 
   Object.keys(inlineValues).forEach(k => delete inlineValues[k])
   Object.keys(fieldSaving).forEach(k => delete fieldSaving[k])
@@ -1502,17 +1435,13 @@ watch(() => task.value?.id, (_nextTaskID, prevTaskID) => {
     .filter(f => (f.type === 'enum' || f.type === 'multi_enum') && f.enum_dictionary_id)
     .forEach(f => tasksStore.loadEnumItemsFor(f.enum_dictionary_id!, selectedCodesForValue(f, inlineValues[f.id])))
   viewStatusId.value = task.value?.status_id ?? ''
-  hydratingDescription.value = true
-  descriptionDraft.value = task.value?.description ?? ''
-  lastSavedDescription.value = normalizeDescription(descriptionDraft.value)
-  hydratingDescription.value = false
+  resetDescriptionDraft(task.value?.description ?? '')
   titleEditing.value = false
   titleSaving.value = false
   titleDraft.value = ''
+  recoveredDescriptionDraft.value = null
   titleLockToken.value = ''
   saveError.value = ''
-  descriptionSaveError.value = ''
-  descriptionRetryDelayMs = 1000
   descriptionHistoryModalOpen.value = false
   descriptionHistoryLoading.value = false
   descriptionHistoryError.value = ''
@@ -1552,22 +1481,9 @@ watch(() => descriptionCollab.serverMarkdown.value, (next) => {
     next: markdownSignature(next),
     currentDraft: markdownSignature(descriptionDraft.value),
   })
-  hydratingDescription.value = true
-  descriptionDraft.value = next
-  lastSavedDescription.value = normalizeDescription(next)
-  hydratingDescription.value = false
+  descriptionAutosave.value?.display(next)
   descriptionCollab.serverMarkdown.value = null
 })
-
-watch(descriptionDraft, () => {
-  descLog('watch:descriptionDraft', {
-    taskID: task.value?.id ?? null,
-    hydrating: hydratingDescription.value,
-    draft: markdownSignature(descriptionDraft.value),
-  })
-  if (hydratingDescription.value || !task.value) return
-  scheduleDescriptionAutosave()
-}, { flush: 'sync' })
 
 watch(customFields, () => {
   initInlineValues()
@@ -1585,10 +1501,7 @@ onMounted(() => {
 
 onBeforeUnmount(() => {
   window.removeEventListener('beforeunload', handleBeforeUnload)
-  if (task.value) {
-    clearDescriptionTimers()
-    void persistDescription(task.value.id, descriptionDraft.value, true)
-  }
+  descriptionAutosave.value?.close()
 })
 </script>
 
