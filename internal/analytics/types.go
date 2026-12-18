@@ -29,12 +29,18 @@ func (s *Sequence) UnmarshalJSON(b []byte) error {
 	return nil
 }
 
+type TaskImage struct {
+	ID   string `json:"id"`
+	Name string `json:"name"`
+}
+
 type Source struct {
-	Title             string    `json:"title"`
-	Description       *string   `json:"description"`
-	DescriptionSHA256 *string   `json:"description_sha256"`
-	CapturedAt        time.Time `json:"captured_at"`
-	TaskUpdatedAt     time.Time `json:"task_updated_at"`
+	Images            []TaskImage `json:"images,omitempty"`
+	Title             string      `json:"title"`
+	Description       *string     `json:"description"`
+	DescriptionSHA256 *string     `json:"description_sha256"`
+	CapturedAt        time.Time   `json:"captured_at"`
+	TaskUpdatedAt     time.Time   `json:"task_updated_at"`
 }
 type Session struct {
 	ResetRequestedAt *time.Time `json:"reset_requested_at,omitempty"`

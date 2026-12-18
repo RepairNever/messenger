@@ -129,6 +129,10 @@ func (h *Handler) analyticsRouter(w http.ResponseWriter, r *http.Request, p auth
 		if len(parts) == 2 {
 			endpoint = parts[1]
 		}
+		if endpoint == "task-image" {
+			h.analyticsTaskImage(w, r, p, id)
+			return
+		}
 		// Completion can be replayed after the live session has been purged.
 		// CompleteReset checks assignment against either the session or its receipt.
 		if endpoint != "reset-complete" {

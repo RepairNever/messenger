@@ -149,6 +149,7 @@ func (s *Service) Start(ctx context.Context, taskID, actorID uuid.UUID, operatio
 		body := ""
 		if task.Description != nil {
 			body = *task.Description
+			source.Images = taskImages(taskID, body)
 			sum := sha256.Sum256([]byte(body))
 			hash := hex.EncodeToString(sum[:])
 			source.DescriptionSHA256 = &hash

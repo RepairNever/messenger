@@ -1,9 +1,13 @@
-import { describe, it, expect, beforeEach, vi } from 'vitest'
-import { mount } from '@vue/test-utils'
-import { createPinia, setActivePinia } from 'pinia'
+import { describe, it, expect, afterEach, beforeEach, vi } from 'vitest'
+import { enableAutoUnmount, flushPromises, mount } from '@vue/test-utils'
+import { createPinia, getActivePinia, setActivePinia } from 'pinia'
 import { nextTick } from 'vue'
 import ForwardMessageDialog from '@/components/ForwardMessageDialog.vue'
+import UserAvatar from '@/components/UserAvatar.vue'
+import { NotificationLevel } from '@/shared/proto/packets_pb'
 import { useChatStore, type Message } from '@/stores/chat'
+
+enableAutoUnmount(afterEach)
 
 const chatApiMocks = vi.hoisted(() => ({
   listForwardTargets: vi.fn(),
@@ -48,9 +52,35 @@ function buildMessage(): Message {
   }
 }
 
-async function flushAll() {
-  await Promise.resolve()
-  await nextTick()
+async function openDialog() {
+  const wrapper = mount(ForwardMessageDialog, {
+    props: { open: true, message: buildMessage() },
+    attachTo: document.body,
+    global: { plugins: [getActivePinia()!] },
+  })
+  await flushPromises()
+  return wrapper
+}
+
+function forwardButton() {
+  return document.querySelector<HTMLButtonElement>('.dlg-btn-primary')!
+}
+
+function targetButtons() {
+  return Array.from(document.querySelectorAll<HTMLButtonElement>('.dlg-row'))
+}
+
+function aliceDM(id: string, encryptionMode: 'none' | 'dm_pairwise_signal_v1') {
+  return {
+    id,
+    userId: 'user-alice',
+    displayName: 'Alice',
+    avatarUrl: '/avatars/alice.png',
+    presence: 'offline',
+    encryptionMode,
+    unread: 0,
+    notificationLevel: NotificationLevel.ALL,
+  } as const
 }
 
 describe('ForwardMessageDialog', () => {
@@ -79,17 +109,78 @@ describe('ForwardMessageDialog', () => {
   })
 
   it('loads conversation targets when opened and ignores thread targets', async () => {
-    const wrapper = mount(ForwardMessageDialog, {
-      props: { open: true, message: buildMessage() },
-      attachTo: document.body,
-    })
-    await flushAll()
+    await openDialog()
 
     expect(chatApiMocks.listForwardTargets).toHaveBeenCalled()
     expect(document.body.textContent).toContain('General')
     expect(document.body.textContent).toContain('Alice')
     expect(document.body.textContent).not.toContain('Project')
-    wrapper.unmount()
+  })
+
+  it('shows the DM recipient photo without sidebar data and falls back to their initial on error', async () => {
+    chatApiMocks.listForwardTargets.mockResolvedValueOnce({
+      conversations: [
+        { conversation_id: 'general', title: 'General', kind: 'channel', visibility: 'public' },
+        { conversation_id: 'dm', title: 'Alice', kind: 'dm', visibility: 'dm', user_id: 'user-alice', avatar_url: '/avatars/alice.png' },
+      ],
+    })
+    const wrapper = await openDialog()
+    const rows = targetButtons()
+    expect(rows[0].textContent).toContain('#')
+    expect(rows[0].querySelector('img')).toBeNull()
+    const avatar = wrapper.getComponent(UserAvatar)
+    expect(avatar.props('userId')).toBe('user-alice')
+    expect(avatar.get('img').attributes('src')).toBe('/avatars/alice.png')
+    expect(avatar.get('img').attributes('alt')).toBe('Alice')
+    await avatar.get('img').trigger('error')
+    expect(avatar.text()).toBe('A')
+  })
+
+  it('uses the matching sidebar avatar when a legacy target has no user details', async () => {
+    useChatStore().directMessages = [aliceDM('channel-4', 'none')]
+    const wrapper = await openDialog()
+    const avatar = wrapper.getComponent(UserAvatar)
+    expect(avatar.props('userId')).toBe('user-alice')
+    expect(avatar.props('avatarUrl')).toBe('/avatars/alice.png')
+  })
+
+  it('hides encrypted DMs from the list and search while keeping the regular DM for the same user', async () => {
+    useChatStore().directMessages = [aliceDM('secret', 'dm_pairwise_signal_v1')]
+    chatApiMocks.listForwardTargets.mockResolvedValueOnce({
+      conversations: [
+        { conversation_id: 'secret', title: 'Alice', kind: 'dm', visibility: 'dm' },
+        { conversation_id: 'regular', title: 'Alice', kind: 'dm', visibility: 'dm', user_id: 'user-alice' },
+      ],
+    })
+    const wrapper = await openDialog()
+    expect(targetButtons()).toHaveLength(1)
+    expect(wrapper.getComponent(UserAvatar).text()).toBe('A')
+    const input = document.querySelector('input')!
+    input.value = 'ali'
+    input.dispatchEvent(new Event('input'))
+    await nextTick()
+    const results = targetButtons()
+    expect(results).toHaveLength(1)
+    results[0].click()
+    await nextTick()
+    forwardButton().click()
+    await flushPromises()
+    expect(chatApiMocks.forwardMessage).toHaveBeenCalledWith('message-1', 'regular', '')
+  })
+
+  it('blocks a stale selection when encryption information arrives after the list', async () => {
+    const chat = useChatStore()
+    await openDialog()
+    targetButtons()[1].click()
+    await nextTick()
+    expect(forwardButton().disabled).toBe(false)
+    chat.directMessages = [aliceDM('channel-4', 'dm_pairwise_signal_v1')]
+    // The click can arrive before Vue has updated the disabled attribute.
+    forwardButton().click()
+    await flushPromises()
+    expect(chatApiMocks.forwardMessage).not.toHaveBeenCalled()
+    expect(document.body.textContent).not.toContain('Alice')
+    expect(forwardButton().disabled).toBe(true)
   })
 
   it('renders channels before DMs', async () => {
@@ -100,60 +191,38 @@ describe('ForwardMessageDialog', () => {
       ],
       threads: [],
     })
-    const wrapper = mount(ForwardMessageDialog, {
-      props: { open: true, message: buildMessage() },
-      attachTo: document.body,
-    })
-    await flushAll()
+    await openDialog()
 
-    const targetButtons = Array.from(document.body.querySelectorAll('button')).filter(button =>
-      button.textContent?.includes('Alice') || button.textContent?.includes('Zebra'),
-    )
-    expect(targetButtons.map(button => button.textContent)).toEqual([
+    expect(targetButtons().map(button => button.textContent)).toEqual([
       expect.stringContaining('Zebra'),
       expect.stringContaining('Alice'),
     ])
-    wrapper.unmount()
   })
 
   it('forwards to a selected conversation target', async () => {
     const chat = useChatStore()
-    const wrapper = mount(ForwardMessageDialog, {
-      props: { open: true, message: buildMessage() },
-      attachTo: document.body,
-    })
-    await flushAll()
+    await openDialog()
 
-    const generalButton = Array.from(document.body.querySelectorAll('button')).find(button => button.textContent?.includes('General')) as HTMLButtonElement
-    generalButton.click()
-    await flushAll()
-    const forwardButton = Array.from(document.body.querySelectorAll('button')).find(button => button.textContent === 'Forward') as HTMLButtonElement
-    forwardButton.click()
-    await flushAll()
+    targetButtons()[0].click()
+    await nextTick()
+    forwardButton().click()
+    await flushPromises()
 
     expect(chatApiMocks.forwardMessage).toHaveBeenCalledWith('message-1', 'channel-2', '')
     expect(chat.toast?.message).toBe('Message forwarded')
-    wrapper.unmount()
   })
 
   it('clears the selected target when the search query changes', async () => {
-    const wrapper = mount(ForwardMessageDialog, {
-      props: { open: true, message: buildMessage() },
-      attachTo: document.body,
-    })
-    await flushAll()
+    await openDialog()
 
-    const generalButton = Array.from(document.body.querySelectorAll('button')).find(button => button.textContent?.includes('General')) as HTMLButtonElement
-    generalButton.click()
-    await flushAll()
-    const input = document.body.querySelector('input') as HTMLInputElement
+    targetButtons()[0].click()
+    await nextTick()
+    const input = document.querySelector('input')!
     input.value = 'Missing'
     input.dispatchEvent(new Event('input'))
-    await flushAll()
+    await nextTick()
 
-    const forwardButton = Array.from(document.body.querySelectorAll('button')).find(button => button.textContent === 'Forward') as HTMLButtonElement
-    expect(forwardButton.disabled).toBe(true)
+    expect(forwardButton().disabled).toBe(true)
     expect(chatApiMocks.forwardMessage).not.toHaveBeenCalled()
-    wrapper.unmount()
   })
 })

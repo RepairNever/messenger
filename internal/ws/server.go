@@ -2515,6 +2515,7 @@ func (s *Server) handleDomainPayload(
 					LivekitToken: result.LiveKitToken,
 					LivekitRoom:  result.LiveKitRoom,
 					CallId:       result.CallID.String(),
+					StartedAt:    timestamppb.New(result.StartedAt),
 					RaisedHands:  result.RaisedHands,
 				},
 			},

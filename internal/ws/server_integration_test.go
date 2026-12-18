@@ -14,10 +14,12 @@ import (
 	"go.uber.org/zap"
 
 	"msgnr/internal/auth"
+	"msgnr/internal/calls"
 	"msgnr/internal/chat"
 	"msgnr/internal/config"
 	"msgnr/internal/database"
 	"msgnr/internal/documents"
+	"msgnr/internal/events"
 	packetspb "msgnr/internal/gen/proto"
 	"msgnr/internal/tasks"
 	"msgnr/internal/testdb"
@@ -290,6 +292,39 @@ func TestIntegration_ListActiveCallMembersRequestReturnsActiveParticipants(t *te
 		resp.GetMembers()[0].GetUserId(),
 		resp.GetMembers()[1].GetUserId(),
 	})
+}
+
+func TestIntegration_JoinCallTokenReturnsOriginalStartTime(t *testing.T) {
+	pool, _ := testdb.New(t)
+	ctx := context.Background()
+	srv := newChatMemberReadIntegrationServer(pool)
+	srv.callSvc = calls.NewService(pool, events.NewStore(pool), &config.Config{
+		LiveKitURL:       "ws://localhost:7880",
+		LiveKitAPIKey:    "test-key",
+		LiveKitAPISecret: "test-secret",
+	})
+	ownerID, memberID, _, channelID := seedChatMemberReadFixture(t, ctx, pool)
+	var startedAt time.Time
+	require.NoError(t, pool.QueryRow(ctx,
+		`INSERT INTO calls (channel_id, status, livekit_room, created_by, started_at)
+		 VALUES ($1, 'active', $2, $3, now() - interval '42 minutes') RETURNING started_at`,
+		channelID, "room-"+uuid.NewString(), ownerID,
+	).Scan(&startedAt))
+
+	for _, userID := range []uuid.UUID{ownerID, memberID, memberID} {
+		outboundCh := make(chan outboundMsg, 1)
+		srv.handleDomainPayload(ctx, &packetspb.Envelope{
+			RequestId: uuid.NewString(),
+			Payload: &packetspb.Envelope_JoinCallTokenRequest{
+				JoinCallTokenRequest: &packetspb.JoinCallTokenRequest{ConversationId: channelID.String()},
+			},
+		}, auth.Principal{UserID: userID, SessionID: uuid.New(), Role: "member"}, uuid.Nil, false, outboundCh, enqueueToSession(outboundCh))
+
+		resp := receiveEnvelope(t, outboundCh).GetJoinCallTokenResponse()
+		require.NotNil(t, resp)
+		require.NotNil(t, resp.GetStartedAt())
+		assert.Equal(t, startedAt.UTC(), resp.GetStartedAt().AsTime())
+	}
 }
 
 func TestIntegration_MemberReadRequestsRejectInvalidConversationID(t *testing.T) {

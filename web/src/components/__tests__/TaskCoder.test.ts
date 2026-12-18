@@ -88,6 +88,131 @@ describe('Coder task panel', () => {
     expect(anotherLogin.get('button[aria-controls]').text()).toBe('Collapse')
   })
 
+  it('shows the worker database inventory separately from the timeline and preserves its last report after release', async () => {
+    server.run = run
+    const db = { repository: 'trade-api', database: 'trade', role: 'shared-role', schemas: ['trade', 'audit'],
+      extensions: ['pgcrypto'], workdir: '/workspace/sessions/A/trade-api/build', state: 'ready' as const }
+    server.postgres = { state: 'ready', slot: 'A', generation: 33, host: '127.0.0.1', port: 32939, pid: 181,
+      observed_at: '2026-12-08T15:19:41Z', projects: [db] }
+    server.entries = [entry('runtime/postgres', 4, { kind: 'postgres', turn_id: '' })]
+    const view = await render()
+    const section = view.get('[aria-label="PostgreSQL"]')
+    expect(section.get('summary').text()).toContain('1 database configured · 1 of 1 project verified')
+    await section.get('summary').trigger('click')
+    expect(section.get('details').element.open).toBe(true)
+    expect(section.text()).toContain('127.0.0.1:32939')
+    expect(section.text()).toContain('181')
+    expect(section.get('time').attributes('datetime')).toBe('2026-12-08T15:19:41Z')
+    const project = section.get('tbody tr')
+    for (const value of ['trade-api', 'trade', 'shared-role', 'trade, audit', 'pgcrypto', db.workdir]) expect(project.text()).toContain(value)
+    expect(view.find('[aria-label="Coder activity timeline"]').exists()).toBe(false)
+    await vi.waitFor(() => expect(vi.mocked(api.readCoderTask).mock.lastCall?.[1].after_seq).toBe(4))
+
+    await push({ worker: { state: 'stale', fresh_for_ms: 0 } })
+    expect(section.get('summary').text()).toContain('Last reported ready')
+    expect(section.get('details').element.open).toBe(true)
+    vi.mocked(api.readCoderTask).mockRejectedValueOnce(new Error('Browser offline'))
+    await useCoderStore().refresh()
+    expect(section.get('summary').text()).toContain('Reconnecting')
+    server.worker = { state: 'fresh', fresh_for_ms: 20_000 }
+    await useCoderStore().refresh()
+    expect(section.get('summary').text()).not.toContain('Last reported ready')
+    for (const phase of ['blocked', 'failed']) {
+      await push({ run: { ...run, phase } })
+      expect(section.get('summary').text()).toContain('Last reported ready')
+      expect(section.get('summary').text()).toContain('Coder stopped')
+      expect(section.text()).toContain('Last endpoint')
+    }
+    await push({ run: { ...run, phase: 'paused' } })
+    expect(section.get('summary').text()).not.toContain('Last reported ready')
+    await push({ run: { ...run, phase: 'completed', slot: '' }, postgres: { ...server.postgres!, state: 'released' } })
+    expect(section.get('summary').text()).toContain('Released')
+    expect(section.get('tbody').text()).toContain('trade-api')
+    expect(section.text()).toContain('Last PID')
+    await push({ run: null, entries: [], postgres: undefined })
+    expect(view.find('[aria-label="PostgreSQL"]').exists()).toBe(false)
+  })
+
+  it('counts shared databases once and reports verification per checkout', async () => {
+    server.run = run
+    const projects = ['trade-api', 'trade-financial-api', 'trade-ledger'].map(repository => ({
+      repository, database: 'trade', role: 'trade', schemas: ['trade'], workdir: '/workspace/sessions/A/' + repository,
+      state: 'ready' as const,
+    }))
+    const report = { state: 'ready' as const, slot: 'A', generation: 1, observed_at: '2026-12-08T14:00:00Z', projects }
+    server.postgres = { ...report, state: 'provisioning', projects: projects.map((p, i) => ({ ...p, state: i === 2 ? 'pending' : 'ready' })) }
+    const view = await render()
+    const section = view.get('[aria-label="PostgreSQL"]')
+    expect(section.get('summary').text()).toContain('1 database configured · 2 of 3 projects verified')
+    expect(section.findAll('tbody tr').map(row => row.get('th code').text())).toEqual(projects.map(p => p.workdir))
+    await push({ postgres: report })
+    expect(section.get('summary').text()).toContain('1 database configured · 3 of 3 projects verified')
+    await push({ run: { ...run, phase: 'completed', slot: '' }, postgres: { ...report, state: 'released' } })
+    expect(section.get('summary').text()).toContain('1 database configured · 3 projects')
+  })
+
+  it('displays partial setup and the project error even when the run is paused', async () => {
+    server.run = { ...run, phase: 'queued', slot: '' }
+    const view = await render()
+    const section = view.get('[aria-label="PostgreSQL"]')
+    expect(section.text()).toContain('Waiting for a slot')
+    await push({ run: { ...run, phase: 'preparing' }, postgres: { state: 'starting', slot: 'A', generation: 1,
+      observed_at: '2026-12-08T14:00:00Z' } })
+    expect(section.get('summary').text()).toContain('Starting')
+    const failed = { repository: 'trade-api', database: 'trade', role: 'trade', schemas: ['trade'],
+      extensions: ['missing_ext'], workdir: '/workspace/sessions/A/trade-api', state: 'failed' as const,
+      error: 'install extension missing_ext: extension is unavailable' }
+    await push({ run: { ...run, phase: 'paused' }, postgres: { ...server.postgres!, state: 'failed',
+      error: 'Project trade-api failed to install missing_ext', projects: [failed] } })
+    expect(section.get('summary').text()).toContain('Setup failed')
+    expect(section.get('[role=alert]').text()).toContain('trade-api failed to install missing_ext')
+    expect(section.get('tbody').text()).toContain(failed.error)
+    await push({ postgres: { ...server.postgres!, state: 'ready', error: undefined, projects: [] } })
+    expect(section.text()).toContain('No project databases configured')
+    await push({ run: { ...run, id: 'later-run' }, entries: [], postgres: undefined })
+    const freshSection = view.get('[aria-label="PostgreSQL"]')
+    expect(freshSection.text()).toContain('No PostgreSQL report yet')
+    expect(freshSection.find('table').exists()).toBe(false)
+  })
+
+  it('shows the database actually supplied to each shell call even before tool details are expanded', async () => {
+    server.run = run
+    const base: Partial<CoderEntry> = { kind: 'tool', tool: 'bash', status: 'running' }
+    const root = '/workspace/sessions/A'
+    const tools = [
+      entry('trade', 1, { ...base, details_deferred: true, input: { command: './gradlew build' },
+        shell_database: { state: 'selected', database: 'trade', repository: 'trade-api', workdir: root + '/trade-api/src' } }),
+      entry('user', 2, { ...base, shell_database: { state: 'selected', database: 'user', repository: 'user-api', workdir: root + '/user-api' } }),
+      entry('root', 3, { ...base, input: { command: 'cd trade-api && ./gradlew build' }, shell_database: { state: 'slot_root', workdir: root } }),
+      entry('go', 4, { ...base, shell_database: { state: 'unconfigured', workdir: root + '/go' } }),
+      entry('outside', 5, { ...base, shell_database: { state: 'outside', workdir: '/tmp' } }),
+      entry('unknown', 6, { ...base, status: 'completed', input: { command: './gradlew build', workdir: root + '/trade-api' } }),
+      entry('read', 7, { kind: 'tool', tool: 'read', status: 'completed' }),
+    ]
+    server.entries = tools
+    const view = await render()
+    const row = (key: string) => view.get('[data-entry="' + key + '"]')
+    expect(row('trade').get('button').attributes('aria-expanded')).toBe('false')
+    expect(row('trade').get('button').text()).toContain('Database trade')
+    expect(row('trade').text()).toContain(root + '/trade-api/src')
+    expect(row('user').text()).toContain('Database user')
+    expect(row('root').text()).toContain('No database · slot root')
+    expect(row('root').text()).not.toContain('Database trade')
+    expect(row('go').text()).toContain('No database · no build profile')
+    expect(row('outside').text()).toContain('No database · outside the slot')
+    expect(row('unknown').text()).toContain('Database selection unreported')
+    expect(row('unknown').text()).toContain('requested directory')
+    expect(row('read').text()).not.toContain('Database')
+    const next = entry('next', 8, { kind: 'tool', tool: 'powershell', status: 'pending' })
+    await push({ entries: [next] })
+    expect(row('next').text()).toContain('Awaiting database selection')
+    await push({ entries: [{ ...next, seq: 9, status: 'running', shell_database: {
+      state: 'selected', database: 'dictionary', repository: 'dictionary-api', workdir: root + '/dictionary-api',
+    } }] })
+    expect(row('next').text()).toContain('Database dictionary')
+    expect(api.readCoderEntry).not.toHaveBeenCalled()
+  })
+
   it('temporarily expands a collapsed task for its Coder deep link', async () => {
     const router = createRouter({ history: createMemoryHistory(), routes: [
       { path: '/tasks/:taskSlug', name: 'tasks-card', component: { template: '<div />' } },
@@ -128,6 +253,22 @@ describe('Coder task panel', () => {
     expect(view.get('[data-entry=agent]').text()).toContain('Additional context')
     expect(view.get('[data-testid=question-custom-0]').element).toHaveProperty('value', 'backend')
     expect(view.get('#coder-prompt-task').element).toHaveProperty('value', 'draft')
+  })
+
+  it('uses the task key once for the suggested change and respects other task keys', async () => {
+    server.catalog.changes = ['dev-123-add-alerts', 'DEV-123-Fix-Search', 'dev-1234-other', 'legacy']
+    server.suggested_change = 'dev-123-add-alerts'
+    const view = await render()
+    const select = view.get('select')
+    const branch = view.get<HTMLInputElement>('input[type=text]')
+    expect(select.element.value).toBe('dev-123-add-alerts')
+    expect(branch.element.value).toBe('feature/dev-123-add-alerts')
+    await select.setValue('DEV-123-Fix-Search')
+    expect(branch.element.value).toBe('feature/dev-123-fix-search')
+    await select.setValue('dev-1234-other')
+    expect(branch.element.value).toBe('feature/dev-123-dev-1234-other')
+    await select.setValue('legacy')
+    expect(branch.element.value).toBe('feature/dev-123-legacy')
   })
 
   it('lists all changes, respects an empty selection and keeps a manually edited branch', async () => {

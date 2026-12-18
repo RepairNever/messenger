@@ -1,7 +1,12 @@
 <template>
   <div ref="editorRoot" class="flex min-h-0 flex-1 flex-col gap-2">
-    <Teleport :to="bubbleMenuElement">
-      <div v-if="editor && editable" class="task-editor-menu-panel" data-testid="task-description-bubble-menu">
+    <Teleport v-for="(element, menu) in menuElements" :key="menu" :to="element">
+      <div
+        v-if="editor && editable"
+        class="task-editor-menu-panel"
+        :class="{ 'task-editor-menu-panel--task': ownerKind !== 'document' }"
+        :data-testid="`task-description-${menu}-menu`"
+      >
         <button
           type="button"
           class="toolbar-btn"
@@ -34,132 +39,109 @@
         >
           H3
         </button>
-        <button
-          type="button"
-          class="toolbar-btn"
-          :class="isActive('bold') ? 'toolbar-btn-active' : ''"
-          @click="editor?.chain().focus().toggleBold().run()"
-        >
-          Bold
-        </button>
-        <button
-          type="button"
-          class="toolbar-btn"
-          :class="isActive('italic') ? 'toolbar-btn-active' : ''"
-          @click="editor?.chain().focus().toggleItalic().run()"
-        >
-          Italic
-        </button>
-        <button
-          type="button"
-          class="toolbar-btn"
-          :class="isActive('strike') ? 'toolbar-btn-active' : ''"
-          @click="editor?.chain().focus().toggleStrike().run()"
-        >
-          Strike
-        </button>
-        <button
-          type="button"
-          class="toolbar-btn"
-          :class="isActive('code') ? 'toolbar-btn-active' : ''"
-          @click="editor?.chain().focus().toggleCode().run()"
-        >
-          Code
-        </button>
-        <button
-          type="button"
-          class="toolbar-btn"
-          data-testid="task-description-bubble-code-block"
-          :class="isActive('codeBlock') ? 'toolbar-btn-active' : ''"
-          @click="convertSelectionToCodeBlock"
-        >
-          Code Block
-        </button>
-        <button
-          type="button"
-          class="toolbar-btn"
-          :class="isActive('link') ? 'toolbar-btn-active' : ''"
-          @click="toggleLink"
-        >
-          Link
-        </button>
-      </div>
-    </Teleport>
-
-    <Teleport :to="floatingMenuElement">
-      <div v-if="editor && editable" class="task-editor-menu-panel" data-testid="task-description-floating-menu">
-        <button
-          type="button"
-          class="toolbar-btn"
-          :class="isActive('paragraph') ? 'toolbar-btn-active' : ''"
-          @click="editor?.chain().focus().setParagraph().run()"
-        >
-          P
-        </button>
-        <button
-          type="button"
-          class="toolbar-btn"
-          :class="isActive('heading', { level: 1 }) ? 'toolbar-btn-active' : ''"
-          @click="editor?.chain().focus().toggleHeading({ level: 1 }).run()"
-        >
-          H1
-        </button>
-        <button
-          type="button"
-          class="toolbar-btn"
-          :class="isActive('heading', { level: 2 }) ? 'toolbar-btn-active' : ''"
-          @click="editor?.chain().focus().toggleHeading({ level: 2 }).run()"
-        >
-          H2
-        </button>
-        <button
-          type="button"
-          class="toolbar-btn"
-          :class="isActive('heading', { level: 3 }) ? 'toolbar-btn-active' : ''"
-          @click="editor?.chain().focus().toggleHeading({ level: 3 }).run()"
-        >
-          H3
-        </button>
-        <button
-          type="button"
-          class="toolbar-btn"
-          :class="isActive('bulletList') ? 'toolbar-btn-active' : ''"
-          @click="editor?.chain().focus().toggleBulletList().run()"
-        >
-          UL
-        </button>
-        <button
-          type="button"
-          class="toolbar-btn"
-          :class="isActive('orderedList') ? 'toolbar-btn-active' : ''"
-          @click="editor?.chain().focus().toggleOrderedList().run()"
-        >
-          OL
-        </button>
-        <button
-          type="button"
-          class="toolbar-btn"
-          :class="isActive('blockquote') ? 'toolbar-btn-active' : ''"
-          @click="editor?.chain().focus().toggleBlockquote().run()"
-        >
-          Quote
-        </button>
-        <button
-          type="button"
-          class="toolbar-btn"
-          :class="isActive('codeBlock') ? 'toolbar-btn-active' : ''"
-          @click="editor?.chain().focus().toggleCodeBlock().run()"
-        >
-          Code Block
-        </button>
-        <button
-          type="button"
-          class="toolbar-btn"
-          :class="isActive('table') ? 'toolbar-btn-active' : ''"
-          @click="insertTable"
-        >
-          Table
-        </button>
+        <span v-if="ownerKind !== 'document' || menu === 'floating'" class="inline-flex gap-1">
+          <button
+            v-for="item in listButtons"
+            :key="item.kind"
+            type="button"
+            class="toolbar-btn"
+            :class="{ 'toolbar-btn-active': listSelection?.active === item.kind }"
+            :data-testid="`task-description-${menu}-${item.id}`"
+            :aria-label="item.label"
+            :aria-pressed="listSelection?.active === item.kind"
+            :title="item.label"
+            :disabled="menu === 'bubble' && !listSelection"
+            @pointerdown.prevent
+            @click="formatList(menu, item.kind)"
+          >
+            <template v-if="ownerKind === 'document'">{{ item.abbreviation }}</template>
+            <svg v-else class="size-[18px]" viewBox="0 0 24 24" fill="none" stroke="currentColor"
+              stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <path stroke-width="2" d="M10 5h11M10 12h11M10 19h11" />
+              <g v-if="item.kind === 'bulletList'" fill="currentColor" stroke="none">
+                <circle v-for="y in [5, 12, 19]" :key="y" cx="4.5" :cy="y" r="1.8" />
+              </g>
+              <path v-else stroke-width="1.6" d="M3.5 4 5 3v4M3 10.7c.5-1.4 3.4-1.1 2.8.6L3 14h3M3 17h3l-1.8 1.8c2.6-.4 2.4 3.3-1.2 2.1" />
+            </svg>
+          </button>
+        </span>
+        <template v-if="menu === 'bubble'">
+          <button
+            type="button"
+            class="toolbar-btn"
+            :class="isActive('bold') ? 'toolbar-btn-active' : ''"
+            @click="editor?.chain().focus().toggleBold().run()"
+          >
+            Bold
+          </button>
+          <button
+            type="button"
+            class="toolbar-btn"
+            :class="isActive('italic') ? 'toolbar-btn-active' : ''"
+            @click="editor?.chain().focus().toggleItalic().run()"
+          >
+            Italic
+          </button>
+          <button
+            type="button"
+            class="toolbar-btn"
+            :class="isActive('strike') ? 'toolbar-btn-active' : ''"
+            @click="editor?.chain().focus().toggleStrike().run()"
+          >
+            Strike
+          </button>
+          <button
+            type="button"
+            class="toolbar-btn"
+            :class="isActive('code') ? 'toolbar-btn-active' : ''"
+            @click="editor?.chain().focus().toggleCode().run()"
+          >
+            Code
+          </button>
+          <button
+            type="button"
+            class="toolbar-btn"
+            data-testid="task-description-bubble-code-block"
+            :class="isActive('codeBlock') ? 'toolbar-btn-active' : ''"
+            @click="convertSelectionToCodeBlock"
+          >
+            Code Block
+          </button>
+          <button
+            type="button"
+            class="toolbar-btn"
+            :class="isActive('link') ? 'toolbar-btn-active' : ''"
+            @click="toggleLink"
+          >
+            Link
+          </button>
+        </template>
+        <template v-else>
+          <button
+            type="button"
+            class="toolbar-btn"
+            :class="isActive('blockquote') ? 'toolbar-btn-active' : ''"
+            @click="editor?.chain().focus().toggleBlockquote().run()"
+          >
+            Quote
+          </button>
+          <button
+            type="button"
+            class="toolbar-btn"
+            :class="isActive('codeBlock') ? 'toolbar-btn-active' : ''"
+            @click="editor?.chain().focus().toggleCodeBlock().run()"
+          >
+            Code Block
+          </button>
+          <button
+            type="button"
+            class="toolbar-btn"
+            :class="isActive('table') ? 'toolbar-btn-active' : ''"
+            @click="insertTable"
+          >
+            Table
+          </button>
+        </template>
       </div>
     </Teleport>
 
@@ -295,6 +277,7 @@ import type { RichTextCollabProvider } from '@/composables/useRichTextCollab'
 import Collaboration from '@tiptap/extension-collaboration'
 import CollaborationCaret from '@tiptap/extension-collaboration-caret'
 import { parseTaskDescriptionHtml, parseTaskDescriptionMarkdown, taskDescriptionExtensions } from '@/editor/taskDescriptionSchema'
+import { resolveTaskListSelection, toggleTaskDescriptionList, type TaskListKind } from '@/editor/taskDescriptionLists'
 import {
   PendingAttachmentInsertionsExtension, registerAttachmentInsertion, attachmentInsertionPosition,
   removeAttachmentInsertion, type AttachmentInsertion,
@@ -893,14 +876,26 @@ function shouldKeepCurrentScrollForSelection(view: EditorView): boolean {
 
 // Register the menus with the initial editor. Adding plugins when sync
 // finishes rebinds Yjs and can replace the first keystroke with its old state.
-const bubbleMenuElement = document.createElement('div')
-const floatingMenuElement = document.createElement('div')
+const menuElements = { bubble: document.createElement('div'), floating: document.createElement('div') }
+// Measure at the final width on first show. Otherwise the newly attached
+// panel can flip to the other side of the selection on the first click.
+if (props.ownerKind !== 'document') {
+  for (const element of Object.values(menuElements)) {
+    element.style.position = 'absolute'
+    element.style.width = 'max-content'
+  }
+}
+const menuShift = props.ownerKind === 'document' ? {} : { padding: 8 }
+const listButtons = [
+  { kind: 'bulletList', id: 'bullet-list', label: 'Bulleted list', abbreviation: 'UL' },
+  { kind: 'orderedList', id: 'ordered-list', label: 'Numbered list', abbreviation: 'OL' },
+] as const
 const extensions = computed(() => {
   const list = taskDescriptionExtensions(collabEnabled.value, props.autoLinkUrls)
   list.push(
     PendingAttachmentInsertionsExtension,
-    BubbleMenu.configure({ element: bubbleMenuElement, options: { placement: 'top' } }),
-    FloatingMenu.configure({ element: floatingMenuElement, options: { placement: 'top-start' } }),
+    BubbleMenu.configure({ element: menuElements.bubble, options: { placement: 'top', shift: menuShift } }),
+    FloatingMenu.configure({ element: menuElements.floating, options: { placement: 'top-start', shift: menuShift } }),
   )
 
   if (collabEnabled.value && props.collabDoc) {
@@ -1058,6 +1053,27 @@ const editor = useEditor({
 
 function isActive(name: string, attrs?: Record<string, unknown>) {
   return editor.value?.isActive(name, attrs) ?? false
+}
+
+const listSelection = computed(() => {
+  editorViewVersion.value
+  const current = editor.value
+  if (!current?.isEditable || props.waitingForInitialSync || props.ownerKind === 'document') return null
+  return resolveTaskListSelection(current.state)
+})
+
+function formatList(menu: keyof typeof menuElements, kind: TaskListKind) {
+  const current = editor.value
+  if (!current?.isEditable || !editable.value || props.waitingForInitialSync) return
+  const { view } = current
+  if (menu === 'floating') {
+    if (!view.state.selection.empty) return
+    const chain = current.chain().focus()
+    if (kind === 'bulletList') chain.toggleBulletList().run()
+    else chain.toggleOrderedList().run()
+  } else if (props.ownerKind !== 'document' && toggleTaskDescriptionList(kind)(view.state, view.dispatch, view)) {
+    view.focus()
+  }
 }
 
 function canRunTableCommand(command: TableCommand): boolean {
@@ -1427,6 +1443,18 @@ defineExpose<{
 
 .task-editor-menu-panel {
   @apply flex flex-wrap gap-1 rounded border border-chat-border bg-chat-bg/95 p-1 shadow-lg;
+}
+
+.task-editor-menu-panel--task {
+  max-width: calc(100vw - 1rem);
+}
+
+.task-editor-menu-panel--task .toolbar-btn {
+  @apply text-app-secondaryText enabled:hover:text-app-text focus-visible:outline-accent;
+}
+
+.task-editor-menu-panel--task .toolbar-btn-active {
+  @apply text-app-text;
 }
 
 .task-table-toolbar {

@@ -143,6 +143,10 @@ func (s *Service) CoderTask(ctx context.Context, task, actor, expectedRun uuid.U
 	if err == nil {
 		run := coderRun(row)
 		out.Run = &run
+		out.Postgres, err = coderPostgresForRun(ctx, queries, row.ID)
+		if err != nil {
+			return out, err
+		}
 		out.Worker, err = coderWorkerStatus(ctx, queries, row, actor)
 		if err != nil {
 			return out, err
@@ -164,6 +168,8 @@ func (s *Service) CoderTask(ctx context.Context, task, actor, expectedRun uuid.U
 				return out, err
 			}
 			item.Seq, item.FirstSeq = entry.Seq, entry.FirstSeq
+			// The report is already in the snapshot; retain the entry cursor for pagination.
+			item.Postgres = nil
 			out.Entries = append(out.Entries, item)
 		}
 	}

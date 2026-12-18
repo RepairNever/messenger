@@ -212,6 +212,8 @@ export interface ForwardTargetConversationItem {
   title: string
   kind: 'channel' | 'dm'
   visibility: 'public' | 'private' | 'dm'
+  user_id?: string
+  avatar_url?: string
 }
 
 export interface ForwardTargetThreadItem {

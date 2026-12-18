@@ -149,6 +149,8 @@ type ForwardTargetConversation struct {
 	Title          string
 	Kind           string
 	Visibility     string
+	UserID         *uuid.UUID
+	AvatarURL      string
 }
 
 type ForwardTargetThread struct {

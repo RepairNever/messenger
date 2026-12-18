@@ -117,7 +117,7 @@ export const useAnalyticsStore = defineStore('analytics', () => {
     return out
   })
   const pendingMessage = computed(() => {
-    const failed = new Set(entries.value.filter(e => e.kind === 'error').map(e => e.input_id))
+    const failed = new Set(entries.value.filter(e => e.kind === 'error' && !api.isTaskImageWarning(e)).map(e => e.input_id))
     return Object.values(inputs.value).some(input =>
       input.kind === 'message' && !input.execution_outcome && !failed.has(input.id),
     )
@@ -128,6 +128,7 @@ export const useAnalyticsStore = defineStore('analytics', () => {
         newer(s.last_entry_seq, current.value.cursor)) return ''
     for (let i = entries.value.length - 1; i >= 0; i--) {
       const e = entries.value[i]!
+      if (api.isTaskImageWarning(e)) continue
       if (['phase', 'question', 'question_resolved', 'result', 'error'].includes(e.kind)) break
       if (e.kind === 'progress') {
         const input = e.input_id && inputs.value[e.input_id]

@@ -1,6 +1,7 @@
 import { defineStore } from 'pinia'
 import { computed, ref, shallowRef, watch } from 'vue'
-import { ConversationType, ErrorCode } from '@/shared/proto/packets_pb'
+import { timestampMs } from '@bufbuild/protobuf/wkt'
+import { ConversationType, ErrorCode, type JoinCallTokenResponse } from '@/shared/proto/packets_pb'
 import { Room, RoomEvent, Track, ScreenSharePresets, type AudioCaptureOptions, type LocalVideoTrack, type LocalAudioTrack, type TrackPublishOptions, type ScreenShareCaptureOptions } from 'livekit-client'
 import { useWsStore } from '@/stores/ws'
 import { useChatStore, type RaisedHand } from '@/stores/chat'
@@ -574,6 +575,7 @@ export const useCallStore = defineStore('call', () => {
   const activeConversationKind = ref<'dm' | 'channel'>('channel')
   const activeConversationVisibility = ref<'public' | 'private' | 'dm'>('public')
   const activeCallId = ref('')
+  const activeCallStartedAtMs = ref<number | null>(null)
   const activeRoomName = ref('')
   const connecting = ref(false)
   const connected = ref(false)
@@ -630,13 +632,7 @@ export const useCallStore = defineStore('call', () => {
     return ''
   })
 
-  let pendingJoinResolve: ((resp: {
-    livekitUrl: string
-    livekitToken: string
-    livekitRoom: string
-    callId: string
-    raisedHands: RaisedHand[]
-  }) => void) | null = null
+  let pendingJoinResolve: ((resp: JoinCallTokenResponse) => void) | null = null
   let pendingJoinReject: ((error: Error) => void) | null = null
   let pendingJoinTimer: ReturnType<typeof setTimeout> | null = null
   let pendingJoinRequestId = ''
@@ -1859,6 +1855,7 @@ export const useCallStore = defineStore('call', () => {
       activeSpeakerSids.value = new Set()
       playbackBlocked.value = false
       activeCallId.value = ''
+      activeCallStartedAtMs.value = null
       activeRoomName.value = ''
       activeConversationId.value = ''
       activeConversationKind.value = 'channel'
@@ -2232,6 +2229,7 @@ export const useCallStore = defineStore('call', () => {
     cameraEnabled.value = false
     screenShareEnabled.value = false
     activeCallId.value = ''
+    activeCallStartedAtMs.value = null
     activeRoomName.value = ''
     activeConversationId.value = ''
     remoteParticipantCount.value = 0
@@ -2492,13 +2490,7 @@ export const useCallStore = defineStore('call', () => {
     }
     callDebug('requesting join token', { conversationId, kind, visibility })
 
-    const response = await new Promise<{
-      livekitUrl: string
-      livekitToken: string
-      livekitRoom: string
-      callId: string
-      raisedHands: RaisedHand[]
-    }>((resolve, reject) => {
+    const response = await new Promise<JoinCallTokenResponse>((resolve, reject) => {
       pendingJoinResolve = resolve
       pendingJoinReject = reject
       pendingJoinTimer = setTimeout(() => {
@@ -2710,6 +2702,8 @@ export const useCallStore = defineStore('call', () => {
         errorMessage.value = mediaUnavailableMessage()
       }
       playbackBlocked.value = !nextRoom.canPlaybackAudio
+      // Older servers omit startedAt, so keep the previous connection-time fallback.
+      activeCallStartedAtMs.value = join.startedAt ? timestampMs(join.startedAt) : Date.now()
       connected.value = true
       remoteScreenShareReceiveEnabled.value = true
       remoteParticipantCount.value = nextRoom.remoteParticipants.size
@@ -2803,6 +2797,7 @@ export const useCallStore = defineStore('call', () => {
     activeConversationKind.value = 'channel'
     activeConversationVisibility.value = 'public'
     activeCallId.value = ''
+    activeCallStartedAtMs.value = null
     activeRoomName.value = ''
     connecting.value = false
     connected.value = false
@@ -3211,6 +3206,7 @@ export const useCallStore = defineStore('call', () => {
     room,
     activeConversationId,
     activeCallId,
+    activeCallStartedAtMs,
     activeRoomName,
     activeConversationTitle,
     connecting,

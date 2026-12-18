@@ -25,6 +25,7 @@ declare module 'vue' {
     CallPresenceIcon: typeof import('./src/components/CallPresenceIcon.vue')['default']
     ChatArea: typeof import('./src/components/ChatArea.vue')['default']
     CoderActivity: typeof import('./src/components/tasks/CoderActivity.vue')['default']
+    CoderPostgres: typeof import('./src/components/tasks/CoderPostgres.vue')['default']
     CoderPublications: typeof import('./src/components/tasks/CoderPublications.vue')['default']
     CoderTimeline: typeof import('./src/components/tasks/CoderTimeline.vue')['default']
     ConnectionBanner: typeof import('./src/components/ConnectionBanner.vue')['default']

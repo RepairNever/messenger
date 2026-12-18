@@ -45,6 +45,11 @@ type flowEnv struct {
 
 func newFlow(t *testing.T) *flowEnv {
 	t.Helper()
+	return newFlowWithAttachments(t, nil)
+}
+
+func newFlowWithAttachments(t *testing.T, store tasks.Storage) *flowEnv {
+	t.Helper()
 	pool, _ := testdb.New(t)
 	ctx := context.Background()
 	log := zap.NewNop()
@@ -66,7 +71,7 @@ func newFlow(t *testing.T) *flowEnv {
 	svc := analytics.NewService(pool, e.cfg, log)
 	e.analytics = svc
 	handler := analytics.NewHandler(svc, authSvc)
-	e.tasks = tasks.NewService(pool, nil)
+	e.tasks = tasks.NewService(pool, store)
 	taskHandler := tasks.NewHandler(e.tasks, authSvc, log, 50, 50, 200)
 	taskHandler.SetAnalyticsHandler(handler)
 	botSvc := botapi.NewService(pool, events.NewStore(pool), events.NewBus(log), nil, e.tasks, nil, nil, integrations.NewService(pool, e.tasks, nil, log), e.cfg, log)

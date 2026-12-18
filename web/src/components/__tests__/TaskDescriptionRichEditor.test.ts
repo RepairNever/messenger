@@ -644,16 +644,22 @@ describe('TaskDescriptionRichEditor', () => {
     } finally { wrapper.unmount() }
   })
 
-  async function withSharedTableEditors(run: (first: ReturnType<typeof mount>, second: ReturnType<typeof mount>) => Promise<void>) {
+  type SharedEditorTest = (first: ReturnType<typeof mount>, second: ReturnType<typeof mount>) => Promise<void>
+
+  function withSharedTableEditors(run: SharedEditorTest) {
+    return withSharedEditors('| H1 | H2 | H3 |\n| --- | --- | --- |\n| A1 | B1 | C1 |\n| A2 | B2 | C2 |', 'B2', run)
+  }
+
+  async function withSharedEditors(markdown: string, readyText: string, run: SharedEditorTest) {
     const firstDoc = new Y.Doc()
     const secondDoc = new Y.Doc()
     const first = mount(TaskDescriptionRichEditor, {
-      props: { modelValue: '| H1 | H2 | H3 |\n| --- | --- | --- |\n| A1 | B1 | C1 |\n| A2 | B2 | C2 |',
+      props: { modelValue: markdown, ownerKind: 'task',
         collabDoc: firstDoc, collabField: 'task_description', uploadAttachments: vi.fn() },
       attachTo: document.body,
     })
     const second = mount(TaskDescriptionRichEditor, {
-      props: { modelValue: '', collabDoc: secondDoc, collabField: 'task_description',
+      props: { modelValue: '', ownerKind: 'task', collabDoc: secondDoc, collabField: 'task_description',
         allowLocalDraftSeed: false, uploadAttachments: vi.fn() },
       attachTo: document.body,
     })
@@ -664,10 +670,10 @@ describe('TaskDescriptionRichEditor', () => {
       if (origin !== 'peer') Y.applyUpdate(firstDoc, update, 'peer')
     }
     try {
-      await waitForEditorText(first, 'B2')
+      await waitForEditorText(first, readyText)
       await waitForRichEditor(second)
       Y.applyUpdate(secondDoc, Y.encodeStateAsUpdate(firstDoc), 'peer')
-      await waitForEditorText(second, 'B2')
+      await waitForEditorText(second, readyText)
       firstDoc.on('update', sendToSecond)
       secondDoc.on('update', sendToFirst)
       await run(first, second)
@@ -1054,6 +1060,139 @@ describe('TaskDescriptionRichEditor', () => {
     } finally {
       wrapper.unmount()
     }
+  })
+
+  const numbered = '[data-testid="task-description-bubble-ordered-list"]'
+  const bulleted = '[data-testid="task-description-bubble-bullet-list"]'
+
+  async function clickListButton(wrapper: ReturnType<typeof mount>, selector: string) {
+    const button = wrapper.get(selector)
+    // A cancelled pointerdown suppresses the browser's compatibility mousedown.
+    const down = new MouseEvent('pointerdown', { bubbles: true, cancelable: true })
+    if (button.element.dispatchEvent(down)) await button.trigger('mousedown')
+    await button.trigger('click')
+    await flushPromises()
+  }
+
+  async function selectForList(wrapper: ReturnType<typeof mount>, first: string, last: string) {
+    const editor = getEditor(wrapper)
+    editor.view.focus()
+    selectTextRangeInEditor(editor, first, last)
+    await vi.waitFor(() => expect(wrapper.find('[data-testid="task-description-bubble-menu"]').exists()).toBe(true))
+    return editor
+  }
+
+  it('formats selected lines with list icons after sync and preserves the result in Markdown', async () => {
+    const source = 'Before\n\nfirst\n**second**\n\n[third](https://example.org)\n\nAfter'
+    const wrapper = mount(TaskDescriptionRichEditor, {
+      props: { modelValue: source, ownerKind: 'task', editable: false, uploadAttachments: vi.fn() },
+      attachTo: document.body,
+    })
+    await waitForRichEditor(wrapper)
+    await wrapper.setProps({ editable: true })
+    const editor = await selectForList(wrapper, 'first', 'third')
+    for (const [selector, label] of [[numbered, 'Numbered list'], [bulleted, 'Bulleted list']] as const) {
+      const button = wrapper.get(selector)
+      expect(button.attributes('title')).toBe(label)
+      expect(button.attributes('aria-label')).toBe(label)
+      expect(button.get('svg').attributes('aria-hidden')).toBe('true')
+      expect(button.attributes('aria-pressed')).toBe('false')
+    }
+    await clickListButton(wrapper, numbered)
+    expect(editor.view.hasFocus()).toBe(true)
+    expect(editor.state.selection.empty).toBe(false)
+    expect(wrapper.get(numbered).attributes('aria-pressed')).toBe('true')
+    const markdown = 'Before\n\n1. first\n2. **second**\n3. [third](https://example.org)\n\nAfter'
+    expect(wrapper.emitted('localEdit')).toEqual([[markdown]])
+    expect(latestMarkdown(wrapper)).toBe(markdown)
+    const reopened = mount(TaskDescriptionRichEditor, {
+      props: { modelValue: markdown, ownerKind: 'task', uploadAttachments: vi.fn() },
+    })
+    await waitForRichEditor(reopened)
+    expect(reopened.findAll('ol > li')).toHaveLength(3)
+    expect(reopened.get('ol strong').text()).toBe('second')
+    expect(reopened.get('ol a').attributes('href')).toBe('https://example.org')
+    await clickListButton(wrapper, bulleted)
+    expect(wrapper.get(bulleted).attributes('aria-pressed')).toBe('true')
+    expect(wrapper.get(numbered).attributes('aria-pressed')).toBe('false')
+    expect(wrapper.findAll('.ProseMirror ul > li')).toHaveLength(3)
+    await clickListButton(wrapper, bulleted)
+    expect(wrapper.find('.ProseMirror li').exists()).toBe(false)
+    expect(editor.commands.undo()).toBe(true)
+    expect(wrapper.findAll('.ProseMirror ul > li')).toHaveLength(3)
+    await wrapper.setProps({ editable: false })
+    expect(wrapper.find(numbered).exists()).toBe(false)
+  })
+
+  it('shares a list edit and its undo without creating a local edit on the peer', async () => {
+    await withSharedEditors('one\ntwo\n\nend', 'end', async (first, second) => {
+      const editor = await selectForList(first, 'one', 'two')
+      const before = editor.getJSON()
+      await clickListButton(first, bulleted)
+      expect(first.emitted('localEdit')).toEqual([['- one\n- two\n\nend']])
+      expect(getEditor(second).getJSON()).toEqual(editor.getJSON())
+      expect(second.emitted('localEdit')).toBeUndefined()
+      editor.view.dom.blur()
+      await nextTick()
+      expect(first.find(bulleted).exists()).toBe(false)
+      expect(editor.commands.undo()).toBe(true)
+      await flushPromises()
+      expect(latestMarkdown(first)).toBe('one\ntwo\n\nend')
+      expect(editor.getJSON()).toEqual(before)
+      expect(getEditor(second).getJSON()).toEqual(before)
+    })
+  })
+
+  it('disables both list actions inside code blocks', async () => {
+    const wrapper = mount(TaskDescriptionRichEditor, {
+      props: { modelValue: '```\ncode\n```', uploadAttachments: vi.fn() },
+      attachTo: document.body,
+    })
+    await waitForRichEditor(wrapper)
+    await selectForList(wrapper, 'code', 'code')
+    for (const selector of [numbered, bulleted]) expect(wrapper.get(selector).attributes('disabled')).toBeDefined()
+    expect(wrapper.emitted('localEdit')).toBeUndefined()
+  })
+
+  it('highlights a list selected with Select All despite the trailing empty paragraph', async () => {
+    const wrapper = mount(TaskDescriptionRichEditor, {
+      props: { modelValue: '1. Alpha\n2. Beta', ownerKind: 'task', uploadAttachments: vi.fn() },
+      attachTo: document.body,
+    })
+    await waitForRichEditor(wrapper)
+    const editor = getEditor(wrapper)
+    editor.view.focus()
+    editor.commands.selectAll()
+    await vi.waitFor(() => expect(wrapper.find(numbered).exists()).toBe(true))
+    expect(wrapper.get(numbered).attributes('aria-pressed')).toBe('true')
+    await clickListButton(wrapper, numbered)
+    expect(latestMarkdown(wrapper)).toBe('Alpha\n\nBeta')
+  })
+
+  it('keeps the document selection menu unchanged', async () => {
+    const wrapper = mount(TaskDescriptionRichEditor, {
+      props: { modelValue: 'one\ntwo', ownerKind: 'document', uploadAttachments: vi.fn() },
+      attachTo: document.body,
+    })
+    await waitForRichEditor(wrapper)
+    await selectForList(wrapper, 'one', 'two')
+    expect(wrapper.find(numbered).exists()).toBe(false)
+    expect(wrapper.find(bulleted).exists()).toBe(false)
+  })
+
+  it('offers the same list icons on an empty task description line', async () => {
+    const wrapper = mount(TaskDescriptionRichEditor, {
+      props: { modelValue: '', attachmentUploadMode: 'task-staged', uploadAttachments: vi.fn() },
+      attachTo: document.body,
+    })
+    await waitForRichEditor(wrapper)
+    const editor = getEditor(wrapper)
+    editor.view.focus()
+    const menu = '[data-testid="task-description-floating-menu"]'
+    await vi.waitFor(() => expect(wrapper.find(menu).exists()).toBe(true))
+    expect(wrapper.get(menu).findAll('button svg')).toHaveLength(2)
+    await wrapper.get(`${menu} [aria-label="Numbered list"]`).trigger('click')
+    expect(editor.isActive('orderedList')).toBe(true)
   })
 
   it('opens a synchronized empty description for editing when saved Markdown is stale', async () => {

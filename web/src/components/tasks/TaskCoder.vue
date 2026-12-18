@@ -30,6 +30,7 @@
           <span>Branch <code class="break-all">{{ run.branch }}</code></span>
           <span v-if="run.slot && run.phase !== 'completed'">Slot {{ run.slot }}</span>
         </p>
+        <CoderPostgres :key="run.id" :report="store.postgres" :phase="run.phase" :worker-state="store.worker?.state" :reconnecting="store.reconnecting" />
         <div v-if="run.phase === 'blocked'" role="alert" aria-label="Coder blocker" class="space-y-1 text-sm text-app-danger">
           <p v-if="blockerReason" class="whitespace-pre-wrap break-words">{{ blockerReason }}</p>
           <p>Save any local work you need, then use Reset Coder to start again.</p>
@@ -95,6 +96,7 @@ import type { CoderEntry } from '@/services/http/coderApi'
 import AnalyticSpinner from './AnalyticSpinner.vue'
 import AnalyticResetDialog from './AnalyticResetDialog.vue'
 import CoderPublications from './CoderPublications.vue'
+import CoderPostgres from './CoderPostgres.vue'
 import CoderTimeline from './CoderTimeline.vue'
 
 const props = defineProps<{ taskId: string; taskKey: string }>()
@@ -136,9 +138,10 @@ watch([() => run.value?.id, () => store.scopeRevision], () => {
 function setChange(value: string) {
   change.value = value
   if (branchEdited.value) return
-  const prefix = 'feature/' + taskSlugFromPublicId(props.taskKey) + '-'
+  const task = taskSlugFromPublicId(props.taskKey)
   const slug = value.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '')
-  branch.value = value ? prefix + (slug || 'change').slice(0, 255 - prefix.length) : ''
+  const name = slug === task || slug.startsWith(task + '-') ? slug : task + '-' + (slug || 'change')
+  branch.value = value ? ('feature/' + name).slice(0, 255) : ''
 }
 watch(() => [run.value?.id, store.catalog, store.suggestedChange] as const, () => {
   if (run.value || !store.catalog.available) return

@@ -28,6 +28,36 @@ export interface CoderQuestionItem {
   allow_custom?: boolean
 }
 
+export interface CoderPostgresProject {
+  repository: string
+  database: string
+  role: string
+  schemas?: string[]
+  extensions?: string[]
+  workdir: string
+  state: 'pending' | 'provisioning' | 'ready' | 'failed'
+  error?: string
+}
+
+export interface CoderPostgres {
+  state: 'starting' | 'provisioning' | 'ready' | 'failed' | 'released'
+  slot: string
+  generation: number
+  host?: string
+  port?: number
+  pid?: number
+  observed_at: string
+  error?: string
+  projects?: CoderPostgresProject[]
+}
+
+export interface CoderShellDatabase {
+  state: 'selected' | 'slot_root' | 'unconfigured' | 'outside'
+  workdir: string
+  repository?: string
+  database?: string
+}
+
 export interface CoderEntry {
   key: string
   first_seq: number
@@ -38,6 +68,7 @@ export interface CoderEntry {
   title?: string
   body?: string
   tool?: string
+  shell_database?: CoderShellDatabase
   input?: unknown
   output?: string
   error?: string
@@ -72,6 +103,7 @@ export interface CoderPublication {
 export interface CoderSnapshot {
   run: CoderRun | null
   worker?: CoderWorker
+  postgres?: CoderPostgres
   entries: CoderEntry[]
   catalog: { available: boolean; changes: string[]; error?: string }
   suggested_change: string

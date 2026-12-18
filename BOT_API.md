@@ -588,6 +588,19 @@ also remain enabled. Other bots cannot read or mutate analytics sessions.
 GET routes remain available for durable recovery. Analytics sequence and revision
 fields use **decimal strings**; the existing general event cursor stays unchanged.
 
+On Start, `session.source.images` optionally lists `{id,name}` pairs for
+distinct task images embedded in the captured description, in Markdown order.
+The assigned bot uses its Bearer token and current `X-Analytics-Lease` for
+`GET /api/bot/v1/analytics/sessions/{id}/task-image?attachment_id={uuid}`.
+The response contains the original image bytes, detected Content-Type and
+download filename. This requires enabled analytics and a session without a
+pending reset. The attachment must still belong to that task and appear in
+the captured list. The generic bot attachment endpoint remains unchanged.
+
+An unavailable or unrelated attachment returns 404. Oversized images return
+413, unsupported formats 415 and invalid data 422. The worker reports each
+skipped image using `task_image_skipped` and continues the same input.
+
 Leases last 60 seconds; renew every 20 seconds using the original `worker_id`.
 They protect transport ownership and do not represent workspace capacity. An input
 acknowledgement records delivery, while `input_resolved` records execution. Retry

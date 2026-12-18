@@ -72,6 +72,7 @@
                 <li v-for="question in summary(entry).open_questions" :key="question">{{ question }}</li>
               </ul>
             </template>
+            <p v-else-if="entry.kind === 'warning'" class="whitespace-pre-wrap break-words">{{ entry.body }}</p>
             <template v-else-if="entry.kind === 'error' && entryDiagnostic(entry)">
               <p class="whitespace-pre-wrap break-words">{{ entry.body }}</p>
               <p v-if="verifiedPublication(entry)" class="mt-1 font-medium">Verified on master · {{ verifiedPublication(entry) }}</p>
@@ -208,7 +209,7 @@ import { useWsStore } from '@/stores/ws'
 import { useAnalyticsStore } from '@/stores/analytics'
 import type { Entry, Input, Question, Summary } from '@/services/http/analyticsApi'
 import { renderMarkdownToHtml } from '@/utils/markdown'
-import { entryDiagnostic } from '@/services/http/analyticsApi'
+import { entryDiagnostic, isTaskImageWarning } from '@/services/http/analyticsApi'
 import AnalyticErrorReport from './AnalyticErrorReport.vue'
 import AnalyticCopyButton from './AnalyticCopyButton.vue'
 import AnalyticQuestion from './AnalyticQuestion.vue'
@@ -360,7 +361,7 @@ const visibleEntries = computed(() => {
     if (entry.kind === 'question' || entry.kind === 'question_resolved') {
       includeQuestion(entry.data as Question, entry.id)
     } else if (!hiddenEntryKinds.has(entry.kind)) {
-      rows.push(entry)
+      rows.push(isTaskImageWarning(entry) ? { ...entry, kind: 'warning' } : entry)
     }
   }
   // The snapshot and history load separately. Only offer answers for a still-open question.
@@ -404,17 +405,20 @@ function entryMarkdown(entry: Entry | QuestionRow): string {
 function entryLabel(entry: Pick<Entry, 'kind'>) {
   switch (entry.kind) {
     case 'input': return 'You'
+    case 'warning': return 'Warning'
     case 'error': return 'Error'
     case 'summary': return 'Agent · Summary and decisions'
     default: return 'Agent'
   }
 }
 function entryLabelColor(entry: Pick<Entry, 'kind'>) {
+  if (entry.kind === 'warning') return 'text-app-warning'
   if (entry.kind === 'error') return 'text-app-danger'
   if (entry.kind === 'input') return 'text-app-muted'
   return 'text-accent-text'
 }
 function entryStyle(entry: Pick<Entry, 'kind'>) {
+  if (entry.kind === 'warning') return 'border-app-warning/50 bg-app-warning/5'
   if (entry.kind === 'error') return 'border-app-danger/50 bg-app-danger/5'
   if (entry.kind === 'input') return 'border-chat-border bg-chat-input'
   return 'border-accent/40 border-l-2 border-l-accent bg-accent/5'

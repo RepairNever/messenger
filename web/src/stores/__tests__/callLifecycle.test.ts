@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import { createPinia, setActivePinia } from 'pinia'
+import { timestampFromMs, type Timestamp } from '@bufbuild/protobuf/wkt'
 import { useCallStore } from '@/stores/call'
 import { useWsStore } from '@/stores/ws'
 import { RoomEvent } from 'livekit-client'
@@ -112,7 +113,45 @@ afterEach(async () => {
   Object.defineProperty(navigator, 'mediaDevices', { configurable: true, value: originalMediaDevices })
   vi.restoreAllMocks(); vi.unstubAllGlobals(); vi.useRealTimers()
 })
-const token = () => onJoin({ livekitUrl: 'wss://call.test', livekitToken: 'token', livekitRoom: 'audit-room', callId: 'call-1', raisedHands: [] }, 'join-1')
+const token = (startedAt?: Timestamp) => onJoin({
+  livekitUrl: 'wss://call.test',
+  livekitToken: 'token',
+  livekitRoom: 'audit-room',
+  callId: 'call-1',
+  raisedHands: [],
+  startedAt,
+}, 'join-1')
+
+it('keeps the original call start through reconnects and rejoins, and clears it on disconnect', async () => {
+  const call = useCallStore()
+  const startedAtMs = Date.parse('2026-01-02T03:04:05.678Z')
+  const join = async () => {
+    const start = call.startOrJoinCall({ conversationId: 'channel-1', kind: 'channel', visibility: 'public', joinExistingOnly: true })
+    token(timestampFromMs(startedAtMs))
+    await start
+    expect(call.activeCallStartedAtMs).toBe(startedAtMs)
+  }
+
+  await join()
+  mock.rooms[0].handlers.get(RoomEvent.Reconnecting)()
+  mock.rooms[0].handlers.get(RoomEvent.Reconnected)()
+  expect(call.activeCallStartedAtMs).toBe(startedAtMs)
+  await call.leaveCall()
+  expect(call.activeCallStartedAtMs).toBeNull()
+
+  await join()
+  await mock.rooms[1].disconnect()
+  expect(call.activeCallStartedAtMs).toBeNull()
+})
+
+it('falls back to connection time when an older server omits the call start', async () => {
+  vi.useFakeTimers()
+  const call = useCallStore()
+  const start = call.startOrJoinCall({ conversationId: 'channel-1', kind: 'channel', visibility: 'public', joinExistingOnly: true })
+  token()
+  await start
+  expect(call.activeCallStartedAtMs).toBe(Date.now())
+})
 
 it('Leave before create response must prevent a later join and microphone publication', async () => {
   const call = useCallStore()

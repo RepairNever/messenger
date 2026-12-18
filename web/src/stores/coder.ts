@@ -2,7 +2,7 @@ import { computed, onScopeDispose, ref, shallowReactive, shallowRef, watch } fro
 import { defineStore } from 'pinia'
 import { useAuthStore } from '@/stores/auth'
 import { coderError, coderIdentity, makeCoderOperation, readCoderEntry, readCoderTask, submitCoderOperation } from '@/services/http/coderApi'
-import type { CoderCommand, CoderEntry, CoderPublication, CoderRun, CoderSnapshot, CoderWorker } from '@/services/http/coderApi'
+import type { CoderCommand, CoderEntry, CoderPostgres, CoderPublication, CoderRun, CoderSnapshot, CoderWorker } from '@/services/http/coderApi'
 
 type CardSession = ReturnType<typeof coderIdentity> & { controller: AbortController; collapseKey: string }
 
@@ -10,6 +10,7 @@ export const useCoderStore = defineStore('coder', () => {
   const taskId = ref('')
   const run = shallowRef<CoderRun | null>(null)
   const worker = shallowRef<CoderWorker>()
+  const postgres = shallowRef<CoderPostgres>()
   const scopeRevision = ref(0)
   const collapsed = ref(false)
   const entries = shallowRef<CoderEntry[]>([])
@@ -60,6 +61,7 @@ export const useCoderStore = defineStore('coder', () => {
       actionError.value = ''
     }
     run.value = page.run
+    postgres.value = page.run ? page.postgres : undefined
     clearTimeout(workerExpiry)
     worker.value = page.run && page.run.phase !== 'completed' ? page.worker : undefined
     if (worker.value?.state === 'fresh') {
@@ -78,12 +80,17 @@ export const useCoderStore = defineStore('coder', () => {
     publications.value = page.publications
     if (page.entries.length) {
       const rows = new Map(entries.value.map(row => [row.key, row]))
+      let changed = false
       for (const row of page.entries) {
-        const previous = rows.get(row.key)
-        if (!previous || row.seq > previous.seq) rows.set(row.key, row)
         afterSeq = Math.max(afterSeq, row.seq)
+        if (row.kind === 'postgres') continue
+        const previous = rows.get(row.key)
+        if (!previous || row.seq > previous.seq) {
+          rows.set(row.key, row)
+          changed = true
+        }
       }
-      entries.value = [...rows.values()].sort((a, b) => a.first_seq - b.first_seq)
+      if (changed) entries.value = [...rows.values()].sort((a, b) => a.first_seq - b.first_seq)
     }
     cursor = page.cursor
   }
@@ -109,6 +116,7 @@ export const useCoderStore = defineStore('coder', () => {
     taskId.value = ''
     run.value = null
     worker.value = undefined
+    postgres.value = undefined
     entries.value = []
     publications.value = []
     catalog.value = { available: false, changes: [] }
@@ -253,6 +261,6 @@ export const useCoderStore = defineStore('coder', () => {
   }
 
   onScopeDispose(closeTask)
-  return { taskId, run, worker, scopeRevision, entries, publications, catalog, suggestedChange, loading, reconnecting, questionState, queuedPrompt,
+  return { taskId, run, worker, postgres, scopeRevision, entries, publications, catalog, suggestedChange, loading, reconnecting, questionState, queuedPrompt,
     collapsed, setCollapsed, publicationReadOnly, readError, actionError, saving, refresh, openTask, closeTask, readEntry, send }
 })

@@ -36,17 +36,22 @@ func (s *Service) requireBot(ctx context.Context, queries *q.Queries, bot uuid.U
 	return nil
 }
 func (s *Service) AuthorizeBot(ctx context.Context, id, bot uuid.UUID) error {
+	_, err := s.assignedSession(ctx, id, bot)
+	return err
+}
+
+func (s *Service) assignedSession(ctx context.Context, id, bot uuid.UUID) (q.AnalyticsSession, error) {
 	if err := s.requireBot(ctx, s.q, bot); err != nil {
-		return err
+		return q.AnalyticsSession{}, err
 	}
 	row, err := s.q.AnalyticsSession(ctx, id)
 	if err != nil {
-		return mapped(err)
+		return row, mapped(err)
 	}
 	if row.AssignedBotID != bot {
-		return ErrForbidden
+		return q.AnalyticsSession{}, ErrForbidden
 	}
-	return nil
+	return row, nil
 }
 func (s *Service) botTransaction(ctx context.Context, id, bot uuid.UUID) (pgx.Tx, *q.Queries, q.AnalyticsSession, error) {
 	tx, err := events.BeginTx(ctx, s.pool)

@@ -99,7 +99,10 @@ func (h *Handler) attachmentDownload(w http.ResponseWriter, r *http.Request, p a
 		return
 	}
 	defer body.Close()
+	h.writeAttachment(w, attachmentID, body, size, mimeType, fileName)
+}
 
+func (h *Handler) writeAttachment(w http.ResponseWriter, attachmentID uuid.UUID, body io.Reader, size int64, mimeType, fileName string) {
 	w.Header().Set("Content-Type", mimeType)
 	w.Header().Set("Content-Length", strconv.FormatInt(size, 10))
 	w.Header().Set("Content-Disposition", mime.FormatMediaType("attachment", map[string]string{"filename": fileName}))

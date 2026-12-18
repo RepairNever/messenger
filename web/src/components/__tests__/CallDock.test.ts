@@ -1,4 +1,4 @@
-import { beforeEach, describe, expect, it, vi } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { mount } from '@vue/test-utils'
 import { createPinia, setActivePinia } from 'pinia'
 import { nextTick } from 'vue'
@@ -239,6 +239,71 @@ function installAnnotationEmitter(callStore: ReturnType<typeof useCallStore>) {
     listener?.(event)
   }
 }
+
+describe('CallDock timer', () => {
+  beforeEach(() => {
+    setActivePinia(createPinia())
+    vi.useFakeTimers()
+    seedCallUserState()
+  })
+
+  afterEach(() => {
+    vi.useRealTimers()
+  })
+
+  it('shows the full call duration immediately and ticks on the same second in both views', async () => {
+    const callStore = useCallStore()
+    callStore.connecting = true
+    const wrapper = mount(CallDock, { global: { stubs: { UserAvatar: true } } })
+    try {
+      expect(wrapper.get('header').text()).toContain('Connecting…')
+      callStore.activeCallStartedAtMs = Date.now() - 3_599_750
+      callStore.connecting = false
+      callStore.connected = true
+      await nextTick()
+      expect(wrapper.get('header').text()).toContain('59:59')
+
+      await wrapper.get('button[title="Minimize"]').trigger('click')
+      await vi.advanceTimersByTimeAsync(250)
+      expect(wrapper.get('[data-testid="calldock-minimized-root"]').text()).toContain('1:00:00')
+      await vi.advanceTimersByTimeAsync(1_000)
+      await wrapper.get('[data-testid="calldock-minimized-expand"]').trigger('click')
+      expect(wrapper.get('header').text()).toContain('1:00:01')
+
+      // Simulate five minutes with timers suspended in a background tab.
+      vi.setSystemTime(Date.now() + 5 * 60_000)
+      await vi.advanceTimersByTimeAsync(1_000)
+      expect(wrapper.get('header').text()).toContain('1:05:02')
+    } finally {
+      wrapper.unmount()
+    }
+  })
+
+  it('restores a running timer on mount and resets it for a new call', async () => {
+    const callStore = useCallStore()
+    callStore.connected = true
+    callStore.activeCallStartedAtMs = Date.now() - 125_000
+    const wrapper = mount(CallDock, { global: { stubs: { UserAvatar: true } } })
+    try {
+      expect(wrapper.get('header').text()).toContain('2:05')
+      callStore.connected = false
+      callStore.activeCallStartedAtMs = null
+      callStore.connecting = true
+      await nextTick()
+      expect(wrapper.get('header').text()).toContain('Connecting…')
+
+      callStore.activeCallStartedAtMs = Date.now() + 1_000
+      callStore.connecting = false
+      callStore.connected = true
+      await nextTick()
+      expect(wrapper.get('header').text()).toContain('0:00')
+      await vi.advanceTimersByTimeAsync(2_000)
+      expect(wrapper.get('header').text()).toContain('0:01')
+    } finally {
+      wrapper.unmount()
+    }
+  })
+})
 
 describe('CallDock raised hands', () => {
   beforeEach(() => {

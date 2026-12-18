@@ -310,10 +310,12 @@ type savedMessagesResponse struct {
 }
 
 type forwardTargetConversationResponse struct {
-	ConversationID string `json:"conversation_id"`
-	Title          string `json:"title"`
-	Kind           string `json:"kind"`
-	Visibility     string `json:"visibility"`
+	ConversationID string     `json:"conversation_id"`
+	Title          string     `json:"title"`
+	Kind           string     `json:"kind"`
+	Visibility     string     `json:"visibility"`
+	UserID         *uuid.UUID `json:"user_id,omitempty"`
+	AvatarURL      string     `json:"avatar_url,omitempty"`
 }
 
 type forwardTargetThreadResponse struct {
@@ -1141,6 +1143,8 @@ func (h *Handler) listForwardTargets(w http.ResponseWriter, r *http.Request, pri
 			Title:          item.Title,
 			Kind:           item.Kind,
 			Visibility:     item.Visibility,
+			UserID:         item.UserID,
+			AvatarURL:      item.AvatarURL,
 		})
 	}
 	for _, item := range targets.Threads {
@@ -1512,6 +1516,8 @@ func (h *Handler) forwardMessage(w http.ResponseWriter, r *http.Request, princip
 			httputil.WriteJSON(w, http.StatusBadRequest, httputil.ErrorBody("invalid destination thread"))
 		case errors.Is(err, ErrEncryptedMessageUnsupported):
 			httputil.WriteJSON(w, http.StatusBadRequest, httputil.ErrorBody("encrypted messages cannot be forwarded"))
+		case errors.Is(err, ErrEncryptedMessagesUnsupported):
+			httputil.WriteJSON(w, http.StatusBadRequest, httputil.ErrorBody("cannot forward messages to encrypted conversations"))
 		case errors.Is(err, ErrInvalidAttachment), errors.Is(err, ErrInvalidMessageEntity), errors.Is(err, ErrEmptyMessage):
 			httputil.WriteJSON(w, http.StatusBadRequest, httputil.ErrorBody("message cannot be forwarded"))
 		default:

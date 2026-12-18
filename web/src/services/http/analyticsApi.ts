@@ -9,6 +9,7 @@ export interface FeatureFlags {
   analytics_api_version: number
 }
 export interface Source {
+  images?: { id: string; name: string }[]
   title: string
   description: string | null
   description_sha256: string | null
@@ -66,6 +67,11 @@ export interface Entry {
   data: unknown
   created_at: string
 }
+// Skipped images use the existing error envelope but leave the turn running.
+export function isTaskImageWarning(entry: Entry): boolean {
+  return entry.kind === 'error' && (entry.data as { code?: string } | null)?.code === 'task_image_skipped'
+}
+
 export interface AnalyticDiagnostic {
   preview: string
   sha256?: string

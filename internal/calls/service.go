@@ -97,6 +97,7 @@ type JoinCallTokenResult struct {
 	LiveKitToken string
 	LiveKitRoom  string
 	CallID       uuid.UUID
+	StartedAt    time.Time
 	RaisedHands  []*packetspb.CallRaisedHand
 }
 
@@ -140,6 +141,7 @@ type callRow struct {
 	ID          uuid.UUID
 	ChannelID   uuid.UUID
 	LiveKitRoom string
+	StartedAt   time.Time
 }
 
 type inviteRow struct {
@@ -324,6 +326,7 @@ func (s *Service) JoinCallToken(ctx context.Context, p JoinCallTokenParams) (Joi
 		LiveKitToken: token,
 		LiveKitRoom:  activeCall.LiveKitRoom,
 		CallID:       activeCall.ID,
+		StartedAt:    activeCall.StartedAt,
 		RaisedHands:  raisedHands,
 	}, nil
 }
@@ -1064,13 +1067,13 @@ func (s *Service) loadConversationMetaTx(ctx context.Context, tx pgx.Tx, convers
 func (s *Service) findActiveCallTx(ctx context.Context, tx pgx.Tx, conversationID uuid.UUID) (callRow, bool, error) {
 	var row callRow
 	err := tx.QueryRow(ctx, `
-		SELECT id, channel_id, livekit_room
+		SELECT id, channel_id, livekit_room, started_at
 		  FROM calls
 		 WHERE channel_id = $1
 		   AND status = 'active'
 		 ORDER BY started_at DESC
 		 LIMIT 1
-		 FOR UPDATE`, conversationID).Scan(&row.ID, &row.ChannelID, &row.LiveKitRoom)
+		 FOR UPDATE`, conversationID).Scan(&row.ID, &row.ChannelID, &row.LiveKitRoom, &row.StartedAt)
 	if err != nil {
 		if errors.Is(err, pgx.ErrNoRows) {
 			return callRow{}, false, nil

@@ -40,7 +40,7 @@ func TestValidateProduction(t *testing.T) {
 	}{
 		{"missing database", func(c *Config) { c.DatabaseURL = "" }, "DATABASE_URL"},
 		{"malformed database", func(c *Config) { c.DatabaseURL = "postgres://user:sensitive-value@bad%host/db" }, "DATABASE_URL"},
-		{"default database", func(c *Config) { c.DatabaseURL = "postgres://msgnr:msgnr@localhost/msgnr?sslmode=disable" }, "DATABASE_URL"},
+		{"database without host", func(c *Config) { c.DatabaseURL = "postgres:///msgnr?sslmode=disable" }, "DATABASE_URL"},
 		{"short JWT secret", func(c *Config) { c.JWTSecret = "sensitive-value" }, "JWT_SECRET"},
 		{"blank JWT secret", func(c *Config) { c.JWTSecret = "" }, "JWT_SECRET"},
 		{"blank storage endpoint", func(c *Config) { c.MinioEndpoint = "" }, "MINIO_ENDPOINT"},

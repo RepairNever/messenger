@@ -203,3 +203,16 @@ func TestIntegration_CoderFailureBlockAndSilentReset(t *testing.T) {
 	_, err = f.svc.q.CoderClaimDM(ctx, f.bot)
 	require.ErrorIs(t, err, pgx.ErrNoRows, "Reset must not enqueue a DM")
 }
+
+func TestIntegration_CoderDatabaseSetupPauseNotifiesOnce(t *testing.T) {
+	e := setupAnalytics(t)
+	f := newCoderDMFixture(t, e, e.actor)
+	f.update(t, "preparing")
+	entry := CoderEntry{Key: "turn/" + f.run.TurnID + "/database-setup", Kind: "error", Status: "paused", Title: "Coder database setup: project trade: install extension pg_example"}
+	f.update(t, "paused", entry)
+	f.update(t, "paused", entry)
+	require.Equal(t, 1, f.pendingDMs(t))
+	notice, err := f.svc.q.CoderClaimDM(t.Context(), f.bot)
+	require.NoError(t, err)
+	require.Contains(t, notice.Body, "project trade")
+}

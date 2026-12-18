@@ -358,38 +358,51 @@
 
       <!-- Description -->
       <div class="border-t border-chat-border pt-4">
-        <div class="field-label flex items-center justify-between gap-2">
+        <div class="field-label flex items-center gap-2">
           <span>Description</span>
           <span v-if="descriptionSaving" class="text-[11px] text-gray-500 normal-case tracking-normal">Saving...</span>
+          <button
+            type="button"
+            data-testid="task-description-toggle"
+            :aria-label="descriptionCollapsed ? 'Expand description' : 'Collapse description'"
+            :aria-expanded="!descriptionCollapsed"
+            :aria-controls="`task-description-content-${task.id}`"
+            class="ml-auto rounded px-2 py-1 text-xs normal-case tracking-normal text-accent-text hover:bg-app-hover"
+            @click="descriptionCollapsed = !descriptionCollapsed"
+          >
+            {{ descriptionCollapsed ? 'Expand' : 'Collapse' }}
+          </button>
         </div>
-        <p v-if="collaboratorNames.length" class="mb-2 break-words text-xs text-app-muted" role="status" data-testid="task-active-collaborators">
-          active collaborators ({{ collaboratorNames.length }}): {{ collaboratorNames.join(', ') }}
-        </p>
-        <TaskDescriptionEditor
-          v-if="taskDescriptionDoc && !taskDescriptionCollabError"
-          :key="descriptionEditorRenderKey"
-          :model-value="descriptionDraft"
-          @update:model-value="descriptionAutosave?.display($event)"
-          @local-edit="descriptionAutosave?.edit($event)"
-          owner-kind="task"
-          :owner-id="task.id"
-          :collab-doc="taskDescriptionDoc"
-          :collab-provider="taskDescriptionProvider"
-          :allow-local-draft-seed="taskDescriptionAllowLocalDraftSeed"
-          :has-synced-content="descriptionCollab.hasSyncedContent.value"
-          :waiting-for-initial-sync="descriptionCollab.waitingForInitialSync.value"
-          :collab-has-remote-peers="taskDescriptionHasRemotePeers"
-          :collab-user="collabUser"
-          :force-local-sync-token="descriptionForceLocalSyncToken"
-          placeholder="Description"
-          @blur="descriptionAutosave?.flush()"
-        />
-        <AttachmentMarkdownContent
-          v-else-if="descriptionDraft"
-          class="pointer-events-none select-none opacity-70"
-          :markdown="descriptionDraft"
-        />
-        <p v-else class="text-sm text-gray-500 italic">No description</p>
+        <div :id="`task-description-content-${task.id}`" v-show="!descriptionCollapsed">
+          <p v-if="collaboratorNames.length" class="mb-2 break-words text-xs text-app-muted" role="status" data-testid="task-active-collaborators">
+            active collaborators ({{ collaboratorNames.length }}): {{ collaboratorNames.join(', ') }}
+          </p>
+          <TaskDescriptionEditor
+            v-if="taskDescriptionDoc && !taskDescriptionCollabError"
+            :key="descriptionEditorRenderKey"
+            :model-value="descriptionDraft"
+            @update:model-value="descriptionAutosave?.display($event)"
+            @local-edit="descriptionAutosave?.edit($event)"
+            owner-kind="task"
+            :owner-id="task.id"
+            :collab-doc="taskDescriptionDoc"
+            :collab-provider="taskDescriptionProvider"
+            :allow-local-draft-seed="taskDescriptionAllowLocalDraftSeed"
+            :has-synced-content="descriptionCollab.hasSyncedContent.value"
+            :waiting-for-initial-sync="descriptionCollab.waitingForInitialSync.value"
+            :collab-has-remote-peers="taskDescriptionHasRemotePeers"
+            :collab-user="collabUser"
+            :force-local-sync-token="descriptionForceLocalSyncToken"
+            placeholder="Description"
+            @blur="descriptionAutosave?.flush()"
+          />
+          <AttachmentMarkdownContent
+            v-else-if="descriptionDraft"
+            class="pointer-events-none select-none opacity-70"
+            :markdown="descriptionDraft"
+          />
+          <p v-else class="text-sm text-gray-500 italic">No description</p>
+        </div>
         <p v-if="descriptionSaveError" class="text-xs text-amber-300 mt-2">
           {{ descriptionSaveError }}
         </p>
@@ -737,6 +750,7 @@ const viewStatusId = ref('')
 const fieldSaving = reactive<Record<string, boolean>>({})
 const inlineValues = reactive<Record<string, unknown>>({})
 const fieldRequiredErrors = reactive<Record<string, boolean>>({})
+const descriptionCollapsed = ref(false)
 const descriptionAutosave = shallowRef<ReturnType<typeof createTaskDescriptionAutosave>>()
 const descriptionDraft = computed(() => descriptionAutosave.value?.state.markdown ?? '')
 const recoveredDescriptionDraft = ref<string | null>(null)
@@ -1435,6 +1449,7 @@ watch(() => task.value?.id, (_nextTaskID, prevTaskID) => {
     .filter(f => (f.type === 'enum' || f.type === 'multi_enum') && f.enum_dictionary_id)
     .forEach(f => tasksStore.loadEnumItemsFor(f.enum_dictionary_id!, selectedCodesForValue(f, inlineValues[f.id])))
   viewStatusId.value = task.value?.status_id ?? ''
+  descriptionCollapsed.value = false
   resetDescriptionDraft(task.value?.description ?? '')
   titleEditing.value = false
   titleSaving.value = false

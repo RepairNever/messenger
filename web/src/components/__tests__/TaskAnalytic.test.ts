@@ -125,6 +125,24 @@ it('shows safe Markdown, status and confirmed result while cancellation is reque
   expect(update.attributes('disabled')).toBeDefined()
 })
 
+it('shows a skipped image as a nonblocking warning and treats its filename as text', () => {
+  state.enabled = true
+  state.session = { id: 's', phase: 'exploring', busy: true }
+  state.entries = [
+    { id: 'skip', kind: 'error', input_id: 'start', data: { code: 'task_image_skipped' },
+      body: 'Skipped task image “![file](https://example.invalid/fake.png)”. Analysis continues without it.' },
+    { id: 'reply', kind: 'assistant', body: 'I checked the remaining context.', data: {} },
+  ]
+  const w = mount(TaskAnalytic, { props: { taskId: 'A' } })
+  const warning = w.get('#analytic-entry-skip')
+  expect(warning.text()).toContain('Warning')
+  expect(warning.text()).toContain('![file](https://example.invalid/fake.png)')
+  expect(warning.find('img').exists()).toBe(false)
+  expect(warning.find('summary').exists()).toBe(false)
+  expect(w.get('#analytic-entry-reply').text()).toContain('I checked the remaining context.')
+  expect(w.find('[data-testid="analytic-status-spinner"]').exists()).toBe(true)
+})
+
 it('shows the original failure and verifies only the incident with a matching publication', async () => {
   state.enabled = true
   state.session = { id: 's', phase: 'failed' }

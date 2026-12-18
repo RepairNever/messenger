@@ -396,10 +396,13 @@ it('uses only activity for the current busy phase and clears it on tool completi
   await append(entry('i', '1', 'input', { id: 'i', kind: 'message', execution_outcome: null }),
     { ...entry('p', '2', 'progress', {}, 'i'), body: 'Reading a file' })
   expect(store.activity).toBe('Reading a file')
-  await append(entry('e', '3', 'progress', {}, 'i'))
+  await append(entry('w', '3', 'error', { code: 'task_image_skipped' }, 'i'))
+  expect(store.activity).toBe('Reading a file')
+  expect(store.pendingMessage).toBe(true)
+  await append(entry('e', '4', 'progress', {}, 'i'))
   expect(store.activity).toBe('')
-  await append({ ...entry('p2', '4', 'progress', {}, 'i'), body: 'Running OpenSpec' },
-    entry('phase', '5', 'phase', { phase: 'publishing' }))
+  await append({ ...entry('p2', '5', 'progress', {}, 'i'), body: 'Running OpenSpec' },
+    entry('phase', '6', 'phase', { phase: 'publishing' }))
   expect(store.activity).toBe('')
   store.resetRuntimeState()
 })

@@ -6,7 +6,8 @@
         <span class="text-xs text-app-muted" aria-hidden="true">{{ expanded ? '▾' : '▸' }}</span>
         <span class="font-mono font-medium">{{ entry.tool || entry.title || 'Tool' }}</span>
         <span v-if="target" class="min-w-0 break-all font-mono text-xs">{{ target }}</span>
-        <span v-if="directory" class="break-all text-xs text-app-secondaryText">in {{ directory }}</span>
+        <span v-if="directory" class="break-all text-xs text-app-secondaryText">{{ shellTool && !shellDatabase ? 'requested directory' : 'in' }} {{ directory }}</span>
+        <span v-if="shellDatabaseLabel" class="break-words text-xs font-medium text-app-secondaryText">{{ shellDatabaseLabel }}</span>
         <span class="ml-auto text-xs text-app-muted">
           <time v-if="entry.started_at" :datetime="entry.started_at" :title="new Date(entry.started_at).toLocaleString()">{{ new Date(entry.started_at).toLocaleTimeString() }}</time><template v-if="entry.started_at"> · </template>
           {{ displayStatus }}<template v-if="duration"> · {{ duration }}</template>
@@ -125,7 +126,18 @@ function textField(...keys: string[]) {
 function slotPath(path: string) {
   return path.replace(/^\/workspace\/sessions\/[A-Z]+\//, '')
 }
-const directory = computed(() => slotPath(textField('workdir', 'cwd', 'working_directory')))
+const shellDatabase = computed(() => props.entry.shell_database ?? details.value.shell_database)
+const shellTool = computed(() => ['bash', 'shell', 'powershell', 'execute_command', 'run_command'].includes(props.entry.tool ?? ''))
+const directory = computed(() => shellDatabase.value?.workdir || slotPath(textField('workdir', 'cwd', 'working_directory')))
+const shellDatabaseLabel = computed(() => {
+  const selection = shellDatabase.value
+  if (selection?.state === 'selected' && selection.database) return 'Database ' + selection.database
+  if (selection?.state === 'slot_root') return 'No database · slot root'
+  if (selection?.state === 'unconfigured') return 'No database · no build profile'
+  if (selection?.state === 'outside') return 'No database · outside the slot'
+  if (!shellTool.value) return ''
+  return props.live && props.entry.status === 'pending' ? 'Awaiting database selection' : 'Database selection unreported'
+})
 const target = computed(() => textField('command', 'cmd') || slotPath(textField('filePath', 'path', 'file_path', 'pattern'))
   || (props.entry.tool !== props.entry.title && props.entry.title) || '')
 const formattedInput = computed(() => typeof details.value.input === 'string' ? details.value.input : JSON.stringify(details.value.input, null, 2))

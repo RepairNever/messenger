@@ -430,24 +430,28 @@ func (s *Service) ListForwardTargets(ctx context.Context, requesterID uuid.UUID)
 		         c.kind
 		       ) AS title,
 		       c.kind,
-		       c.visibility
+		       c.visibility,
+		       peer.id,
+		       COALESCE(peer.avatar_url, '')
 		  FROM channels c
 		  JOIN channel_members self_member
 		    ON self_member.channel_id = c.id
 		   AND self_member.user_id = $1
 		   AND self_member.is_archived = false
 		  LEFT JOIN LATERAL (
-		    SELECT u.display_name, u.email
+		    SELECT u.id, u.display_name, u.email, u.avatar_url
 		      FROM channel_members peer_member
 		      JOIN users u ON u.id = peer_member.user_id
-		     WHERE peer_member.channel_id = c.id
-		       AND peer_member.is_archived = false
-		       AND peer_member.user_id <> $1
-		     ORDER BY u.display_name, u.email
+		     WHERE c.kind = 'dm'
+		       AND peer_member.channel_id = c.id
+		     -- Prefer the other participant even if they archived the DM.
+		     -- Only a self-DM should use the requester's identity.
+		     ORDER BY (peer_member.user_id = $1), peer_member.created_at
 		     LIMIT 1
-		  ) peer ON c.kind = 'dm'
+		  ) peer ON true
 		 WHERE c.hidden = false
 		   AND c.is_archived = false
+		   AND c.encryption_mode = 'none'
 		 ORDER BY CASE WHEN c.kind = 'channel' THEN 0 WHEN c.kind = 'dm' THEN 1 ELSE 2 END,
 		          title ASC`,
 		requesterID,
@@ -463,7 +467,10 @@ func (s *Service) ListForwardTargets(ctx context.Context, requesterID uuid.UUID)
 	}
 	for conversationRows.Next() {
 		var item ForwardTargetConversation
-		if err := conversationRows.Scan(&item.ConversationID, &item.Title, &item.Kind, &item.Visibility); err != nil {
+		if err := conversationRows.Scan(
+			&item.ConversationID, &item.Title, &item.Kind, &item.Visibility,
+			&item.UserID, &item.AvatarURL,
+		); err != nil {
 			return ForwardTargets{}, fmt.Errorf("chat.ListForwardTargets scan conversation: %w", err)
 		}
 		result.Conversations = append(result.Conversations, item)

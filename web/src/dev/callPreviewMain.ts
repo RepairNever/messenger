@@ -55,6 +55,7 @@ chat.$patch({
 
 call.$patch({
   connected: true,
+  activeCallStartedAtMs: Date.now() - 12 * 60_000,
   activeConversationTitle: 'Design huddle',
   micEnabled: true,
   cameraEnabled: false,

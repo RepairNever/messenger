@@ -150,12 +150,24 @@ func (e *botTestEnv) assertAttachment(t *testing.T, id uuid.UUID, data []byte, m
 	assert.Equal(t, closesBefore+1, closesAfter, "download reader must be closed")
 }
 
+// Authentication and internal failures use the shared bot API error envelope.
+func attachmentErrorBody(status int, message string) map[string]any {
+	body := map[string]any{"error": message}
+	switch status {
+	case http.StatusUnauthorized:
+		body["code"] = "unauthorized"
+	case http.StatusInternalServerError:
+		body["code"] = "internal_error"
+	}
+	return body
+}
+
 func (e *botTestEnv) assertAttachmentError(t *testing.T, id uuid.UUID, status int, message string) {
 	t.Helper()
 	getsBefore, _ := e.attachments.counts()
 	got, body := e.do(t, http.MethodGet, attachmentPath(id), e.token, nil)
 	assert.Equal(t, status, got)
-	assert.Equal(t, map[string]any{"error": message}, body)
+	assert.Equal(t, attachmentErrorBody(status, message), body)
 	getsAfter, _ := e.attachments.counts()
 	assert.Equal(t, getsBefore, getsAfter, "rejected attachment must not open storage")
 }
@@ -491,7 +503,7 @@ func TestIntegration_BotAPI_Attachments_AuthAndErrors(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			status, body := env.do(t, tc.method, tc.path, tc.token, nil)
 			assert.Equal(t, tc.status, status)
-			assert.Equal(t, map[string]any{"error": tc.message}, body)
+			assert.Equal(t, attachmentErrorBody(tc.status, tc.message), body)
 		})
 	}
 	_, err := env.pool.Exec(ctx, `UPDATE integration_token SET revoked_at = now() WHERE user_id = $1`, env.botID)
@@ -530,7 +542,7 @@ func TestIntegration_BotAPI_Attachments_AuthAndErrors(t *testing.T) {
 	require.NoError(t, env.attachments.DeleteObject(ctx, a.StorageKey))
 	status, body = env.do(t, http.MethodGet, attachmentPath(a.ID), env.token, nil)
 	assert.Equal(t, http.StatusInternalServerError, status)
-	assert.Equal(t, map[string]any{"error": "internal error"}, body)
+	assert.Equal(t, attachmentErrorBody(http.StatusInternalServerError, "internal error"), body)
 }
 
 func TestIntegration_BotAPI_Attachments_CopyFailureClosesReader(t *testing.T) {

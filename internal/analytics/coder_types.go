@@ -62,26 +62,28 @@ func (q CoderQuestionItem) allowsCustom() bool {
 }
 
 type CoderEntry struct {
-	Key             string              `json:"key"`
-	Seq             int64               `json:"seq,omitempty"`
-	FirstSeq        int64               `json:"first_seq,omitempty"`
-	TurnID          string              `json:"turn_id"`
-	Kind            string              `json:"kind"`
-	Status          string              `json:"status,omitempty"`
-	Title           string              `json:"title,omitempty"`
-	Body            string              `json:"body,omitempty"`
-	Tool            string              `json:"tool,omitempty"`
-	Input           json.RawMessage     `json:"input,omitempty"`
-	Output          string              `json:"output,omitempty"`
-	Error           string              `json:"error,omitempty"`
-	Truncated       bool                `json:"truncated,omitempty"`
-	DetailsDeferred bool                `json:"details_deferred,omitempty"`
-	QuestionID      string              `json:"question_id,omitempty"`
-	Questions       []CoderQuestionItem `json:"questions,omitempty"`
-	Answers         [][]string          `json:"answers,omitempty"`
-	ParentID        string              `json:"parent_id,omitempty"`
-	StartedAt       *time.Time          `json:"started_at,omitempty"`
-	FinishedAt      *time.Time          `json:"finished_at,omitempty"`
+	Postgres        *CoderPostgresStatus `json:"postgres,omitempty"`
+	ShellDatabase   *CoderShellDatabase  `json:"shell_database,omitempty"`
+	Key             string               `json:"key"`
+	Seq             int64                `json:"seq,omitempty"`
+	FirstSeq        int64                `json:"first_seq,omitempty"`
+	TurnID          string               `json:"turn_id"`
+	Kind            string               `json:"kind"`
+	Status          string               `json:"status,omitempty"`
+	Title           string               `json:"title,omitempty"`
+	Body            string               `json:"body,omitempty"`
+	Tool            string               `json:"tool,omitempty"`
+	Input           json.RawMessage      `json:"input,omitempty"`
+	Output          string               `json:"output,omitempty"`
+	Error           string               `json:"error,omitempty"`
+	Truncated       bool                 `json:"truncated,omitempty"`
+	DetailsDeferred bool                 `json:"details_deferred,omitempty"`
+	QuestionID      string               `json:"question_id,omitempty"`
+	Questions       []CoderQuestionItem  `json:"questions,omitempty"`
+	Answers         [][]string           `json:"answers,omitempty"`
+	ParentID        string               `json:"parent_id,omitempty"`
+	StartedAt       *time.Time           `json:"started_at,omitempty"`
+	FinishedAt      *time.Time           `json:"finished_at,omitempty"`
 }
 type CoderRepository struct {
 	Name       string `json:"name"`
@@ -109,14 +111,15 @@ type CoderInput struct {
 	Answers    [][]string `json:"answers,omitempty"`
 }
 type CoderSnapshot struct {
-	Run             *CoderRun          `json:"run"`
-	Worker          *CoderWorkerStatus `json:"worker,omitempty"`
-	Entries         []CoderEntry       `json:"entries"`
-	Publications    []CoderPublication `json:"publications"`
-	Catalog         CoderCatalog       `json:"catalog"`
-	SuggestedChange string             `json:"suggested_change"`
-	Cursor          string             `json:"cursor"`
-	More            bool               `json:"more"`
+	Postgres        *CoderPostgresStatus `json:"postgres,omitempty"`
+	Run             *CoderRun            `json:"run"`
+	Worker          *CoderWorkerStatus   `json:"worker,omitempty"`
+	Entries         []CoderEntry         `json:"entries"`
+	Publications    []CoderPublication   `json:"publications"`
+	Catalog         CoderCatalog         `json:"catalog"`
+	SuggestedChange string               `json:"suggested_change"`
+	Cursor          string               `json:"cursor"`
+	More            bool                 `json:"more"`
 }
 type CoderWorkerStatus struct {
 	State             string     `json:"state"`
@@ -144,13 +147,14 @@ type CoderSubmit struct {
 	Answers     [][]string `json:"answers,omitempty"`
 }
 type CoderUpdate struct {
-	OperationID       uuid.UUID         `json:"operation_id"`
-	ConflictStoppedAt *time.Time        `json:"conflict_stopped_at,omitempty"`
-	Phase             string            `json:"phase,omitempty"`
-	TurnID            string            `json:"turn_id,omitempty"`
-	Slot              string            `json:"slot,omitempty"`
-	Entries           []CoderEntry      `json:"entries,omitempty"`
-	Publication       *CoderPublication `json:"publication,omitempty"`
+	Postgres          *CoderPostgresStatus `json:"postgres,omitempty"`
+	OperationID       uuid.UUID            `json:"operation_id"`
+	ConflictStoppedAt *time.Time           `json:"conflict_stopped_at,omitempty"`
+	Phase             string               `json:"phase,omitempty"`
+	TurnID            string               `json:"turn_id,omitempty"`
+	Slot              string               `json:"slot,omitempty"`
+	Entries           []CoderEntry         `json:"entries,omitempty"`
+	Publication       *CoderPublication    `json:"publication,omitempty"`
 }
 
 func coderPhase(p string) bool {

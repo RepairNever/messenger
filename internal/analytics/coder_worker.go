@@ -240,6 +240,11 @@ func (s *Service) ApplyCoderUpdate(ctx context.Context, bot, id uuid.UUID, targe
 			}
 			row.Slot = u.Slot
 		}
+		if u.Postgres != nil {
+			if err = saveCoderPostgres(ctx, queries, &row, before.Slot, u); err != nil {
+				return err
+			}
+		}
 		for _, entry := range u.Entries {
 			if err = mergeCoderEntry(ctx, queries, &row, entry, before.Phase == "blocked"); err != nil {
 				return err
@@ -311,7 +316,7 @@ func advanceCoderTurn(ctx context.Context, queries *q.Queries, row *q.CoderRun, 
 	case "queued":
 		valid = oneOf(next, "preparing", "failed")
 	case "preparing":
-		valid = oneOf(next, "working", "failed")
+		valid = oneOf(next, "working", "paused", "failed")
 	case "working":
 		valid = oneOf(next, "waiting", "publishing", "paused", "failed")
 	case "waiting":
@@ -330,6 +335,9 @@ func advanceCoderTurn(ctx context.Context, queries *q.Queries, row *q.CoderRun, 
 	return nil
 }
 func mergeCoderEntry(ctx context.Context, queries *q.Queries, row *q.CoderRun, e CoderEntry, wasBlocked bool) error {
+	if e.Key == coderPostgresKey || e.Kind == "postgres" || e.Postgres != nil || (e.ShellDatabase != nil && (e.Kind != "tool" || !e.ShellDatabase.valid())) {
+		return ErrBadRequest
+	}
 	if e.Key == "" || len(e.Key) > 1024 || strings.HasPrefix(e.Key, "input/") || e.Kind == "" || len(e.Kind) > 64 || e.TurnID != row.TurnID {
 		return ErrBadRequest
 	}
@@ -366,6 +374,13 @@ func mergeCoderEntry(ctx context.Context, queries *q.Queries, row *q.CoderRun, e
 			return nil
 		}
 		if e.Kind == "tool" {
+			// The first terminal result can confirm a different selection from an
+			// in-flight observation. Reconnects can omit or replay that evidence.
+			oldFinal := oneOf(old.Status, "completed", "failed", "error", "interrupted", "cancelled")
+			newFinal := oneOf(e.Status, "completed", "failed", "error", "interrupted", "cancelled")
+			if old.ShellDatabase != nil && (e.ShellDatabase == nil || oldFinal || !newFinal) {
+				e.ShellDatabase = old.ShellDatabase
+			}
 			// Reconnect snapshots can omit details or arrive with an earlier output prefix.
 			if len(e.Input) == 0 || string(e.Input) == "null" {
 				e.Input = old.Input

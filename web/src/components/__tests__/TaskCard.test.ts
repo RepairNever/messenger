@@ -348,6 +348,37 @@ describe('TaskCard', () => {
     }
   })
 
+  it('collapses the description without losing the Markdown tab or interrupting autosave', async () => {
+    vi.useFakeTimers()
+    const { wrapper, doc } = await openSyncedTask('original')
+    try {
+      const toggle = wrapper.get('[data-testid="task-description-toggle"]')
+      const content = wrapper.get(`#${toggle.attributes('aria-controls')}`)
+      expect(toggle.text()).toBe('Collapse')
+      expect(toggle.attributes('aria-expanded')).toBe('true')
+      expect(content.isVisible()).toBe(true)
+
+      await wrapper.get('[data-testid="task-description-tab-markdown"]').trigger('click')
+      const input = wrapper.get<HTMLTextAreaElement>('[data-testid="task-description-markdown-input"]')
+      await input.setValue('my draft')
+      await toggle.trigger('click')
+      expect(toggle.text()).toBe('Expand')
+      expect(toggle.attributes('aria-expanded')).toBe('false')
+      expect(content.isVisible()).toBe(false)
+      await vi.advanceTimersByTimeAsync(1000)
+      expect(tasksStoreMock.updateTaskDescription.mock.calls).toEqual([['task-1', 'my draft', { baseDescription: 'original' }]])
+
+      await toggle.trigger('click')
+      expect(toggle.attributes('aria-expanded')).toBe('true')
+      expect(input.isVisible()).toBe(true)
+      expect(input.element.value).toBe('my draft')
+    } finally {
+      wrapper.unmount()
+      doc.destroy()
+      vi.useRealTimers()
+    }
+  })
+
   it('retains a conflicting draft until its author reviews the saved version', async () => {
     vi.useFakeTimers()
     const wrapper = mountTaskCard()
@@ -472,6 +503,17 @@ describe('TaskCard', () => {
     await flushPromises()
     expect(wrapper.find('task-analytic-stub').exists()).toBe(false)
     expect(wrapper.find('task-coder-stub').exists()).toBe(false)
+  })
+
+  it('opens the description expanded when switching tasks', async () => {
+    const wrapper = mountTaskCard()
+    await wrapper.get('[data-testid="task-description-toggle"]').trigger('click')
+    tasksStoreMock.selectedTask = { ...selectedTask, id: 'task-2', description: 'second task' }
+    await flushPromises()
+
+    expect(wrapper.get('[data-testid="task-description-toggle"]').attributes('aria-expanded')).toBe('true')
+    expect(wrapper.get<HTMLTextAreaElement>('[data-testid="description-stub"]').element.value).toBe('second task')
+    wrapper.unmount()
   })
 
   it('shows rendered/markdown tabs in always-on description editor', async () => {

@@ -521,6 +521,8 @@ message JoinCallTokenResponse {
   string livekit_room = 3;
   string call_id = 4;
   repeated CallRaisedHand raised_hands = 5;
+  // Original start of the call, shared by all participants across rejoins.
+  google.protobuf.Timestamp started_at = 6;
 }
 
 message SetCallHandRaisedRequest {

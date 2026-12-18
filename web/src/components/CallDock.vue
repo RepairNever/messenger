@@ -1144,33 +1144,28 @@ const isVisible = computed(() => callStore.connected || callStore.connecting || 
 
 // ── Elapsed call timer ────────────────────────────────────────────────────────
 
-const callStartedAt = ref<number | null>(null)
-const elapsedSeconds = ref(0)
-let elapsedTicker: ReturnType<typeof setInterval> | null = null
+const elapsedSeconds = ref<number | null>(null)
 
-watch(() => callStore.connected, (connected) => {
-  if (connected) {
-    callStartedAt.value = Date.now()
-    elapsedSeconds.value = 0
-    if (!elapsedTicker) {
-      elapsedTicker = setInterval(() => {
-        if (callStartedAt.value === null) return
-        elapsedSeconds.value = Math.floor((Date.now() - callStartedAt.value) / 1000)
-      }, 1000)
-    }
+watch(() => callStore.activeCallStartedAtMs, (startedAt, _, onCleanup) => {
+  if (startedAt === null) {
+    elapsedSeconds.value = null
     return
   }
-  callStartedAt.value = null
-  elapsedSeconds.value = 0
-  if (elapsedTicker) {
-    clearInterval(elapsedTicker)
-    elapsedTicker = null
+
+  let timer: ReturnType<typeof setTimeout>
+  const tick = () => {
+    const elapsedMs = Math.max(0, Date.now() - startedAt)
+    elapsedSeconds.value = Math.floor(elapsedMs / 1000)
+    // Align ticks with the call's seconds, even after a late join or a throttled tab.
+    timer = setTimeout(tick, 1000 - (elapsedMs % 1000))
   }
-})
+  tick()
+  onCleanup(() => clearTimeout(timer))
+}, { immediate: true })
 
 const elapsedLabel = computed(() => {
-  if (callStartedAt.value === null) return 'Connecting…'
-  const total = Math.max(0, elapsedSeconds.value)
+  const total = elapsedSeconds.value
+  if (total === null) return 'Connecting…'
   const h = Math.floor(total / 3600)
   const m = Math.floor((total % 3600) / 60)
   const s = total % 60
@@ -2401,10 +2396,6 @@ onBeforeUnmount(() => {
   stopAnnotationRenderLoop()
   stopActiveAnnotationStroke()
   annotationDrawMode.value = false
-  if (elapsedTicker) {
-    clearInterval(elapsedTicker)
-    elapsedTicker = null
-  }
 
   const localVid = unwrapEl(localVideoEl.value)
   const localScr = unwrapEl(localScreenEl.value)
