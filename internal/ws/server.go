@@ -2511,12 +2511,15 @@ func (s *Server) handleDomainPayload(
 			ProtocolVersion: protocolVersion,
 			Payload: &packetspb.Envelope_JoinCallTokenResponse{
 				JoinCallTokenResponse: &packetspb.JoinCallTokenResponse{
-					LivekitUrl:   result.LiveKitURL,
-					LivekitToken: result.LiveKitToken,
-					LivekitRoom:  result.LiveKitRoom,
-					CallId:       result.CallID.String(),
-					StartedAt:    timestamppb.New(result.StartedAt),
-					RaisedHands:  result.RaisedHands,
+					LivekitUrl:     result.LiveKitURL,
+					LivekitToken:   result.LiveKitToken,
+					LivekitRoom:    result.LiveKitRoom,
+					CallId:         result.CallID.String(),
+					StartedAt:      timestamppb.New(result.StartedAt),
+					RaisedHands:    result.RaisedHands,
+					TurnHost:       result.TurnHost,
+					TurnUsername:   result.TurnUsername,
+					TurnCredential: result.TurnCredential,
 				},
 			},
 		})

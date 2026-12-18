@@ -523,6 +523,11 @@ message JoinCallTokenResponse {
   repeated CallRaisedHand raised_hands = 5;
   // Original start of the call, shared by all participants across rejoins.
   google.protobuf.Timestamp started_at = 6;
+  // TURN credentials for Tor-routed media (M11). Empty unless
+  // LIVEKIT_TURN_HOST is configured. Older clients ignore these fields.
+  string turn_host = 7; // Onion host:port the client's relay forwards to.
+  string turn_username = 8;
+  string turn_credential = 9;
 }
 
 message SetCallHandRaisedRequest {

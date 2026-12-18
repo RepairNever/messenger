@@ -42,7 +42,7 @@ test: proto sqlc
 
 # Run only unit tests (no DB required)
 test-unit:
-	CGO_ENABLED=0 go test ./internal/auth/... ./internal/events/... ./internal/ws/... -v -count=1
+	CGO_ENABLED=0 go test ./internal/auth/... ./internal/calls/... ./internal/config/... ./internal/events/... ./internal/ws/... -v -count=1
 
 # Run Phase 3 event pipeline tests
 test-events:

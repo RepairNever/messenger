@@ -99,6 +99,44 @@ func TestValidateOptionalServices(t *testing.T) {
 	require.ErrorContains(t, cfg.Validate(), "VAPID_SUBJECT")
 }
 
+func TestValidateLiveKitTurnHost(t *testing.T) {
+	t.Chdir(t.TempDir())
+	t.Setenv("LIVEKIT_TURN_HOST", "relay.onion:443")
+	cfg := productionConfig(t)
+	require.Equal(t, "relay.onion:443", cfg.LiveKitTurnHost)
+	cfg.LiveKitAPIKey, cfg.LiveKitAPISecret = "", ""
+	cfg.LiveKitTurnHost = "unused"
+	require.NoError(t, cfg.Validate())
+
+	cfg.LiveKitURL = "wss://calls.example.test"
+	cfg.LiveKitAPIKey, cfg.LiveKitAPISecret = "production-key", "production-secret"
+	for _, host := range []string{"", "  ", "relay.onion:443", "local_relay:5349"} {
+		cfg.LiveKitTurnHost = host
+		require.NoError(t, cfg.Validate(), host)
+	}
+	for _, host := range []string{
+		"relay.onion", ":443", "relay.onion:", "relay.onion:tls", "relay.onion:0", "relay.onion:65536",
+		"turns://relay.onion:443", "relay.onion/path:443", "bad host:443",
+	} {
+		cfg.LiveKitTurnHost = host
+		require.ErrorContains(t, cfg.Validate(), "LIVEKIT_TURN_HOST", host)
+	}
+}
+
+func TestValidateLiveKitTurnKeyDelimiter(t *testing.T) {
+	t.Chdir(t.TempDir())
+	cfg := productionConfig(t)
+	cfg.LiveKitURL = "wss://calls.example.test"
+	cfg.LiveKitAPIKey, cfg.LiveKitAPISecret = "invalid|key", "production-secret"
+	cfg.LiveKitTurnHost = ""
+	require.NoError(t, cfg.Validate())
+
+	cfg.LiveKitTurnHost = "relay.onion:443"
+	err := cfg.Validate()
+	require.ErrorContains(t, err, "LIVEKIT_API_KEY")
+	require.NotContains(t, err.Error(), cfg.LiveKitAPIKey)
+}
+
 func TestValidateDevelopmentDefaults(t *testing.T) {
 	t.Chdir(t.TempDir())
 	cfg, err := Load()

@@ -37,6 +37,7 @@ type Config struct {
 	LiveKitURL           string        `mapstructure:"LIVEKIT_URL"`
 	LiveKitAPIKey        string        `mapstructure:"LIVEKIT_API_KEY"`
 	LiveKitAPISecret     string        `mapstructure:"LIVEKIT_API_SECRET"`
+	LiveKitTurnHost      string        `mapstructure:"LIVEKIT_TURN_HOST"` // Onion host:port. Empty disables TURN credentials.
 	LiveKitWebhookSecret string        `mapstructure:"LIVEKIT_WEBHOOK_SECRET"`
 	CallInviteTTL        time.Duration `mapstructure:"CALL_INVITE_TTL"`
 
@@ -135,6 +136,7 @@ func Load() (*Config, error) {
 	viper.SetDefault("LIVEKIT_URL", "ws://localhost:7880")
 	viper.SetDefault("LIVEKIT_API_KEY", "")
 	viper.SetDefault("LIVEKIT_API_SECRET", "")
+	viper.SetDefault("LIVEKIT_TURN_HOST", "")
 	viper.SetDefault("LIVEKIT_WEBHOOK_SECRET", "")
 	viper.SetDefault("CALL_INVITE_TTL", 60*time.Second)
 

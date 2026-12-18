@@ -93,12 +93,15 @@ type JoinCallTokenParams struct {
 }
 
 type JoinCallTokenResult struct {
-	LiveKitURL   string
-	LiveKitToken string
-	LiveKitRoom  string
-	CallID       uuid.UUID
-	StartedAt    time.Time
-	RaisedHands  []*packetspb.CallRaisedHand
+	LiveKitURL     string
+	LiveKitToken   string
+	LiveKitRoom    string
+	CallID         uuid.UUID
+	StartedAt      time.Time
+	RaisedHands    []*packetspb.CallRaisedHand
+	TurnHost       string
+	TurnUsername   string
+	TurnCredential string
 }
 
 type SetHandRaisedParams struct {
@@ -321,13 +324,28 @@ func (s *Service) JoinCallToken(ctx context.Context, p JoinCallTokenParams) (Joi
 		return JoinCallTokenResult{}, err
 	}
 
+	var turnHost, turnUser, turnPass string
+	if strings.TrimSpace(s.cfg.LiveKitTurnHost) != "" {
+		// Keep the quota identity in sync with SetIdentity in mintJoinToken.
+		turnUser, turnPass, _, err = MintTURNCredentials(
+			s.cfg.LiveKitAPIKey, s.cfg.LiveKitAPISecret,
+			activeCall.LiveKitRoom, p.UserID.String(), turnCredTTLSeconds)
+		if err != nil {
+			return JoinCallTokenResult{}, fmt.Errorf("calls.JoinCallToken mint turn creds: %w", err)
+		}
+		turnHost = s.cfg.LiveKitTurnHost
+	}
+
 	return JoinCallTokenResult{
-		LiveKitURL:   s.cfg.LiveKitURL,
-		LiveKitToken: token,
-		LiveKitRoom:  activeCall.LiveKitRoom,
-		CallID:       activeCall.ID,
-		StartedAt:    activeCall.StartedAt,
-		RaisedHands:  raisedHands,
+		LiveKitURL:     s.cfg.LiveKitURL,
+		LiveKitToken:   token,
+		LiveKitRoom:    activeCall.LiveKitRoom,
+		CallID:         activeCall.ID,
+		StartedAt:      activeCall.StartedAt,
+		RaisedHands:    raisedHands,
+		TurnHost:       turnHost,
+		TurnUsername:   turnUser,
+		TurnCredential: turnPass,
 	}, nil
 }
 

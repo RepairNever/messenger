@@ -302,6 +302,7 @@ func TestIntegration_JoinCallTokenReturnsOriginalStartTime(t *testing.T) {
 		LiveKitURL:       "ws://localhost:7880",
 		LiveKitAPIKey:    "test-key",
 		LiveKitAPISecret: "test-secret",
+		LiveKitTurnHost:  "relay.onion:443",
 	})
 	ownerID, memberID, _, channelID := seedChatMemberReadFixture(t, ctx, pool)
 	var startedAt time.Time
@@ -324,6 +325,9 @@ func TestIntegration_JoinCallTokenReturnsOriginalStartTime(t *testing.T) {
 		require.NotNil(t, resp)
 		require.NotNil(t, resp.GetStartedAt())
 		assert.Equal(t, startedAt.UTC(), resp.GetStartedAt().AsTime())
+		assert.Equal(t, "relay.onion:443", resp.GetTurnHost())
+		assert.NotEmpty(t, resp.GetTurnUsername())
+		assert.NotEmpty(t, resp.GetTurnCredential())
 	}
 }
 

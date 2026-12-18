@@ -3,6 +3,7 @@ package config
 import (
 	"errors"
 	"math"
+	"net"
 	"net/url"
 	"strconv"
 	"strings"
@@ -77,6 +78,14 @@ func (c *Config) Validate() error {
 			"LIVEKIT_API_SECRET must use non-default credentials when calls are configured")
 		u, err := url.Parse(c.LiveKitURL)
 		check(err == nil && u.Scheme == "wss" && u.Host != "" && u.User == nil, "LIVEKIT_URL must be a public wss:// URL when calls are configured")
+		if strings.TrimSpace(c.LiveKitTurnHost) != "" {
+			check(!strings.Contains(c.LiveKitAPIKey, "|"),
+				"LIVEKIT_API_KEY must not contain the TURN username separator '|' when LIVEKIT_TURN_HOST is set")
+			host, port, splitErr := net.SplitHostPort(c.LiveKitTurnHost)
+			n, portErr := strconv.ParseUint(port, 10, 16)
+			check(splitErr == nil && host != "" && !strings.ContainsAny(host, " \t\r\n/@?#") && portErr == nil && n > 0,
+				"LIVEKIT_TURN_HOST must be host:port with a port between 1 and 65535")
+		}
 	}
 	if c.VAPIDPublicKey != "" || c.VAPIDPrivateKey != "" {
 		check(strings.TrimSpace(c.VAPIDPublicKey) != "" && strings.TrimSpace(c.VAPIDPrivateKey) != "", "VAPID_PUBLIC_KEY and VAPID_PRIVATE_KEY must be set together")

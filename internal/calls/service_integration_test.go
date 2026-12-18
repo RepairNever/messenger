@@ -9,6 +9,7 @@ import (
 
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5/pgxpool"
+	lkauth "github.com/livekit/protocol/auth"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
@@ -1025,11 +1026,12 @@ func TestIntegration_JoinCallToken_AllowsNonMemberActiveParticipant(t *testing.T
 	ctx := context.Background()
 
 	store := events.NewStore(pool)
-	svc := NewService(pool, store, &config.Config{
+	cfg := &config.Config{
 		LiveKitURL:       "ws://localhost:7880",
 		LiveKitAPIKey:    "test-key",
 		LiveKitAPISecret: "test-secret",
-	})
+	}
+	svc := NewService(pool, store, cfg)
 
 	ownerID := seedCallUser(t, ctx, pool, "Owner")
 	memberPeerID := seedCallUser(t, ctx, pool, "Member Peer")
@@ -1041,14 +1043,35 @@ func TestIntegration_JoinCallToken_AllowsNonMemberActiveParticipant(t *testing.T
 	seedParticipant(t, ctx, pool, callID, ownerID)
 	seedParticipant(t, ctx, pool, callID, outsiderID)
 
-	result, err := svc.JoinCallToken(ctx, JoinCallTokenParams{
-		ConversationID: channelID,
-		UserID:         outsiderID,
-	})
+	params := JoinCallTokenParams{ConversationID: channelID, UserID: outsiderID}
+	result, err := svc.JoinCallToken(ctx, params)
 	require.NoError(t, err)
 	assert.Equal(t, "ws://localhost:7880", result.LiveKitURL)
 	assert.NotEmpty(t, result.LiveKitToken)
 	assert.NotEmpty(t, result.LiveKitRoom)
+	assert.Empty(t, result.TurnHost)
+	assert.Empty(t, result.TurnUsername)
+	assert.Empty(t, result.TurnCredential)
+
+	cfg.LiveKitTurnHost = "relay.onion:443"
+	result, err = svc.JoinCallToken(ctx, params)
+	require.NoError(t, err)
+	assert.Equal(t, cfg.LiveKitTurnHost, result.TurnHost)
+	token, err := lkauth.ParseAPIToken(result.LiveKitToken)
+	require.NoError(t, err)
+	_, grants, err := token.Verify(cfg.LiveKitAPISecret)
+	require.NoError(t, err)
+	require.NotNil(t, grants.Video)
+	assert.Equal(t, outsiderID.String(), grants.Identity)
+	assert.Equal(t, result.LiveKitRoom, grants.Video.Room)
+	principal := turnPrincipal(cfg.LiveKitAPIKey, grants.Video.Room, grants.Identity)
+	expiry := checkTURNCredentials(t, result.TurnUsername, result.TurnCredential, cfg.LiveKitAPIKey, cfg.LiveKitAPISecret, principal)
+	assert.InDelta(t, time.Now().Unix()+3600, expiry, 2)
+
+	cfg.LiveKitAPIKey = "invalid|key"
+	result, err = svc.JoinCallToken(ctx, params)
+	require.ErrorContains(t, err, "mint turn creds")
+	assert.Empty(t, result.LiveKitToken)
 }
 
 func TestIntegration_JoinCallToken_AppendsUserCallPresenceChangedEvent(t *testing.T) {
