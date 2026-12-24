@@ -241,6 +241,7 @@ message ServerHello {
   uint32 protocol_version = 2;
   RateLimitPolicy rate_limit_policy = 3;
   repeated FeatureCapability accepted_capabilities = 4;
+  string server_version = 5;
 }
 
 message AuthRequest {

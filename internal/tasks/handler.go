@@ -826,6 +826,7 @@ func (h *Handler) tasksStatusRouter(w http.ResponseWriter, r *http.Request, _ au
 // PATCH /api/tasks/:id/fields/:field_id
 // POST /api/tasks/:id/subtasks
 // GET|POST /api/tasks/:id/attachments
+// GET /api/tasks/:id/attachments/download
 // DELETE /api/tasks/:id/attachments/:aid
 // GET /api/tasks/:id/attachments/:aid/download
 // GET|POST /api/tasks/:id/comments
@@ -1246,6 +1247,7 @@ func (h *Handler) subtasksCollection(w http.ResponseWriter, r *http.Request, p a
 //
 //	suffix == ""                 → GET (list) or POST (single upload)
 //	suffix == "/batch"           → POST (grouped upload)
+//	suffix == "/download"        → GET (ZIP archive)
 //	suffix == "/:aid"            → DELETE
 //	suffix == "/:aid/download" → GET (proxy download)
 func (h *Handler) taskAttachmentsRouter(w http.ResponseWriter, r *http.Request, p auth.Principal, taskID uuid.UUID, suffix string) {
@@ -1278,6 +1280,14 @@ func (h *Handler) taskAttachmentsRouter(w http.ResponseWriter, r *http.Request, 
 			return
 		}
 		h.taskAttachmentBatchUpload(w, r, p, taskID)
+		return
+	}
+	if suffix == "download" {
+		if r.Method != http.MethodGet {
+			methodNotAllowed(w)
+			return
+		}
+		h.taskAttachmentsDownload(w, r, taskID)
 		return
 	}
 

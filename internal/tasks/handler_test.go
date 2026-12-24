@@ -151,6 +151,23 @@ func TestParseListTasksParams_SortOrderValidation(t *testing.T) {
 	})
 }
 
+func TestArchiveFileName(t *testing.T) {
+	used := make(map[string]int)
+	for _, tc := range []struct{ raw, want string }{
+		{"../dir\\file\r\n.txt", ".._dir_file.txt"},
+		{"..", "file"},
+		{"file", "file (2)"},
+		{".env", ".env"},
+		{".env", ".env (2)"},
+		{"report.pdf", "report.pdf"},
+		{"report (2).pdf", "report (2).pdf"},
+		{"REPORT.pdf", "REPORT (3).pdf"},
+		{"report.pdf", "report (4).pdf"},
+	} {
+		assert.Equal(t, tc.want, archiveFileName(tc.raw, used))
+	}
+}
+
 func TestTaskCommentsRouter_InvalidUpdateCommentID(t *testing.T) {
 	h := &Handler{}
 	req := httptest.NewRequest(http.MethodPut, "/api/tasks/task/comments/not-a-uuid", strings.NewReader(`{"body":"x"}`))

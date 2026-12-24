@@ -1,10 +1,11 @@
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest'
 import { mount } from '@vue/test-utils'
-import { createPinia, setActivePinia } from 'pinia'
+import { createPinia, getActivePinia, setActivePinia } from 'pinia'
 import { createRouter, createMemoryHistory } from 'vue-router'
 import { nextTick } from 'vue'
 import { create } from '@bufbuild/protobuf'
-import { NotificationLevel, PresenceStatus, MessageEventSchema, ServerEventSchema, ReadCounterUpdatedEventSchema, UnreadCounterSchema, BootstrapResponseSchema, ConversationSummarySchema } from '@/shared/proto/packets_pb'
+import { NotificationLevel, PresenceStatus, MessageEventSchema, ServerEventSchema, ServerHelloSchema, ReadCounterUpdatedEventSchema, UnreadCounterSchema, BootstrapResponseSchema, ConversationSummarySchema } from '@/shared/proto/packets_pb'
+import { version } from '../../../package.json'
 import AppSidebar from '@/components/AppSidebar.vue'
 import SidebarItem from '@/components/SidebarItem.vue'
 import { useAuthStore } from '@/stores/auth'
@@ -105,6 +106,69 @@ describe('AppSidebar', () => {
     chatApiMocks.unsaveMessage.mockResolvedValue(undefined)
     chatApiMocks.getMessageContext.mockResolvedValue({ messages: [], has_more: false, page_size: 0 })
     chatApiMocks.resolveUnreadFeedNotification.mockResolvedValue(undefined)
+  })
+
+  describe('version information', () => {
+    function mountSidebar() {
+      const router = createRouter({
+        history: createMemoryHistory(),
+        routes: [{ path: '/', component: { template: '<div />' } }],
+      })
+      return mount(AppSidebar, { attachTo: document.body, global: { plugins: [getActivePinia()!, router] } })
+    }
+
+    it('previews both versions on hover and handles a server without version data', async () => {
+      const ws = useWsStore()
+      ws.state = 'LIVE_SYNCED'
+      ws.serverHello = { case: 'serverHello', value: create(ServerHelloSchema) }
+      const wrapper = mountSidebar()
+      try {
+        expect(wrapper.find('[role="tooltip"]').exists()).toBe(false)
+        const info = wrapper.get('button[aria-label="About Msgnr"]')
+        await info.trigger('mouseenter')
+        await info.trigger('mousemove')
+        const preview = wrapper.get('[role="tooltip"]')
+        expect(preview.text()).toContain(version)
+        expect(preview.text()).toContain('Unavailable')
+        ws.serverHello = { case: 'serverHello', value: create(ServerHelloSchema, { serverVersion: '1.12.3' }) }
+        await nextTick()
+        expect(preview.text()).toContain('1.12.3')
+        await wrapper.get('[data-testid="app-version-info"]').trigger('mouseleave')
+        expect(wrapper.find('[role="tooltip"]').exists()).toBe(false)
+      } finally {
+        wrapper.unmount()
+      }
+    })
+
+    it('replaces the preview with a persistent dialog on click and restores focus on Escape', async () => {
+      const ws = useWsStore()
+      ws.state = 'LIVE_SYNCED'
+      ws.serverHello = { case: 'serverHello', value: create(ServerHelloSchema, { serverVersion: '2.7.4' }) }
+      const wrapper = mountSidebar()
+      try {
+        const info = wrapper.get<HTMLButtonElement>('button[aria-label="About Msgnr"]')
+        info.element.focus()
+        await nextTick()
+        expect(wrapper.find('[role="tooltip"]').exists()).toBe(true)
+        await info.trigger('click')
+        await wrapper.get('[data-testid="app-version-info"]').trigger('mouseleave')
+        expect(wrapper.find('[role="tooltip"]').exists()).toBe(false)
+        const dialog = document.querySelector('[role="dialog"][aria-modal="true"]')
+        expect(dialog?.textContent).toContain('About Msgnr')
+        expect(dialog?.textContent).toContain(version)
+        expect(dialog?.textContent).toContain('2.7.4')
+        expect(dialog?.contains(document.activeElement)).toBe(true)
+        document.activeElement?.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }))
+        await nextTick()
+        expect(document.querySelector('[role="dialog"]')).toBeNull()
+        expect(document.activeElement).toBe(info.element)
+        // Removing the backdrop fires mouseenter even when the pointer hasn't moved.
+        await info.trigger('mouseenter')
+        expect(wrapper.find('[role="tooltip"]').exists()).toBe(false)
+      } finally {
+        wrapper.unmount()
+      }
+    })
   })
 
   it('shows email fallback in DM picker and opened DM when display name is empty', async () => {

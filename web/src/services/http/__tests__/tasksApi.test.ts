@@ -161,6 +161,28 @@ describe('tasksApi task list queries', () => {
     expect(config).toEqual({ headers: { 'Content-Type': 'multipart/form-data' } })
   })
 
+  it('downloads one ZIP with the public task ID in its filename', async () => {
+    const { tasksDownloadAttachments } = await import('@/services/http/tasksApi')
+    const blob = new Blob(['zip'], { type: 'application/zip' })
+    getMock.mockResolvedValueOnce({ data: blob })
+    const createObjectURL = vi.fn(() => 'blob:archive')
+    const revokeObjectURL = vi.fn()
+    vi.stubGlobal('URL', { createObjectURL, revokeObjectURL })
+    const click = vi.spyOn(HTMLAnchorElement.prototype, 'click').mockImplementation(() => {})
+    try {
+      await tasksDownloadAttachments('task-1', 'DEV-42')
+
+      expect(getMock).toHaveBeenCalledWith('/api/tasks/task-1/attachments/download', { responseType: 'blob' })
+      expect(createObjectURL).toHaveBeenCalledWith(blob)
+      expect(click).toHaveBeenCalledTimes(1)
+      expect(click.mock.contexts[0]).toMatchObject({ href: 'blob:archive', download: 'DEV-42-attachments.zip' })
+      expect(revokeObjectURL).toHaveBeenCalledWith('blob:archive')
+    } finally {
+      click.mockRestore()
+      vi.unstubAllGlobals()
+    }
+  })
+
   it('forwards force_snapshot for PATCH /api/tasks/:id/description', async () => {
     patchMock.mockResolvedValueOnce({ data: { id: 'task-1', description: 'x', updated_at: '2026-01-01T00:00:00Z' } })
     const { tasksUpdateTaskDescription } = await import('@/services/http/tasksApi')

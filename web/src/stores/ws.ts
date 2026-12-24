@@ -1,5 +1,6 @@
 import { defineStore } from 'pinia'
-import { ref } from 'vue'
+import { computed, ref } from 'vue'
+import { version as clientVersion } from '../../package.json'
 import { create, toBinary, fromBinary } from '@bufbuild/protobuf'
 import {
   AcceptCallInviteRequestSchema,
@@ -154,6 +155,10 @@ function workspaceRoleToSlug(role: WorkspaceRole): string {
 export const useWsStore = defineStore('ws', () => {
   const state = ref<WsState>('DISCONNECTED')
   const serverHello = ref<Envelope['payload'] | null>(null)
+  const serverVersion = computed(() => {
+    if (state.value === 'DISCONNECTED' || serverHello.value?.case !== 'serverHello') return null
+    return serverHello.value.value.serverVersion.trim() || null
+  })
   const authResult = ref<WsAuthResult | null>(null)
   const lastError = ref<string | null>(null)
   const lastErrorKind = ref<WsErrorKind | null>(null)
@@ -643,7 +648,7 @@ export const useWsStore = defineStore('ws', () => {
         case: 'clientHello',
         value: {
           client: 'msgnr-web',
-          clientVersion: '0.1.0',
+          clientVersion,
           capabilities: REQUESTED_CAPABILITIES,
         },
       },
@@ -1310,6 +1315,8 @@ export const useWsStore = defineStore('ws', () => {
 
   return {
     state,
+    clientVersion,
+    serverVersion,
     serverHello,
     authResult,
     lastError,

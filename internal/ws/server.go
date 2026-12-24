@@ -33,6 +33,7 @@ import (
 	syncsvc "msgnr/internal/sync"
 	"msgnr/internal/tasks"
 	"msgnr/internal/userstatus"
+	"msgnr/internal/version"
 )
 
 const protocolVersion uint32 = 1
@@ -547,6 +548,7 @@ func (s *Server) handleWebSocket(w http.ResponseWriter, r *http.Request) {
 				hasCapability(accepted, packetspb.FeatureCapability_FEATURE_CAPABILITY_TRANSPORT_HEARTBEAT)
 			serverHello := &packetspb.ServerHello{
 				Server:          "msgnr",
+				ServerVersion:   version.Server,
 				ProtocolVersion: protocolVersion,
 				RateLimitPolicy: &packetspb.RateLimitPolicy{
 					MaxEnvelopeBytes:   uint32(MaxEnvelopeBytes),

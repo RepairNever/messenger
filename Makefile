@@ -18,10 +18,10 @@ proto-tools:
 
 # Build the server
 build: proto sqlc
-	CGO_ENABLED=0 go build -trimpath -o server ./cmd/server
+	CGO_ENABLED=0 sh scripts/build-server.sh -trimpath -o server
 
 build-linux: proto sqlc
-	CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build -installsuffix cgo -trimpath -o server-linux ./cmd/server
+	CGO_ENABLED=0 GOOS=linux GOARCH=amd64 sh scripts/build-server.sh -installsuffix cgo -trimpath -o server-linux
 
 # Run the server
 run: proto sqlc

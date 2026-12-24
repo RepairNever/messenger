@@ -3,6 +3,7 @@ import { setActivePinia, createPinia } from 'pinia'
 import { create, fromBinary, toBinary } from '@bufbuild/protobuf'
 import { EnvelopeSchema, ErrorCode, PresenceStatus, ConversationType, TaskDescriptionCollabMessageKind, DocumentContentCollabMessageKind, FeatureCapability, InviteState } from '@/shared/proto/packets_pb'
 import { useWsStore } from '@/stores/ws'
+import { version } from '../../../package.json'
 
 // Minimal WebSocket mock
 class MockWebSocket {
@@ -34,7 +35,7 @@ class MockWebSocket {
   }
 }
 
-function makeServerHelloEnvelope(acceptedCapabilities: FeatureCapability[] = [], maxEnvelopeBytes?: number): ArrayBuffer {
+function makeServerHelloEnvelope(acceptedCapabilities: FeatureCapability[] = [], maxEnvelopeBytes?: number, serverVersion?: string): ArrayBuffer {
   const env = create(EnvelopeSchema, {
     requestId: '1',
     protocolVersion: 1,
@@ -42,6 +43,7 @@ function makeServerHelloEnvelope(acceptedCapabilities: FeatureCapability[] = [],
       case: 'serverHello',
       value: {
         server: 'msgnr',
+        serverVersion,
         protocolVersion: 1,
         acceptedCapabilities,
         rateLimitPolicy: maxEnvelopeBytes ? { maxEnvelopeBytes } : undefined,
@@ -275,8 +277,30 @@ describe('wsStore state machine', () => {
     mockSocket.simulateMessage(makeServerHelloEnvelope())
 
     expect(mockSocket.sent.length).toBe(2)
-    expect(decodePayloadType(mockSocket.sent[0])).toBe('clientHello')
+    expect(fromBinary(EnvelopeSchema, mockSocket.sent[0]).payload).toMatchObject({
+      case: 'clientHello',
+      value: { clientVersion: version },
+    })
     expect(decodePayloadType(mockSocket.sent[1])).toBe('authRequest')
+  })
+
+  it('uses the connected server version and clears it on disconnect or legacy handshakes', () => {
+    const store = useWsStore()
+    store.setPendingAuthToken('jwt-token')
+    store.connect('/ws')
+    mockSocket.simulateOpen()
+    mockSocket.simulateMessage(makeServerHelloEnvelope([], undefined, '1.12.3'))
+    expect(store.serverVersion).toBe('1.12.3')
+
+    mockSocket.simulateClose()
+    expect(store.serverVersion).toBeNull()
+    mockSocket = new MockWebSocket()
+    store.setPendingAuthToken('jwt-token')
+    store.connect('/ws')
+    mockSocket.simulateOpen()
+    expect(store.serverVersion).toBeNull()
+    mockSocket.simulateMessage(makeServerHelloEnvelope())
+    expect(store.serverVersion).toBeNull()
   })
 
   it('DISCONNECTED -> HELLO_SENT on connect+open', () => {

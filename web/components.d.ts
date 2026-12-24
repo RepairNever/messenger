@@ -15,6 +15,7 @@ declare module 'vue' {
     AnalyticSpinner: typeof import('./src/components/tasks/AnalyticSpinner.vue')['default']
     AnalyticStatus: typeof import('./src/components/tasks/AnalyticStatus.vue')['default']
     AppSidebar: typeof import('./src/components/AppSidebar.vue')['default']
+    AppVersionInfo: typeof import('./src/components/AppVersionInfo.vue')['default']
     AttachmentMarkdownContent: typeof import('./src/components/AttachmentMarkdownContent.vue')['default']
     BusyCallConfirmDialog: typeof import('./src/components/BusyCallConfirmDialog.vue')['default']
     CalendarDialog: typeof import('./src/components/calendar/CalendarDialog.vue')['default']

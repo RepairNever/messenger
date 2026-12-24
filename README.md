@@ -74,6 +74,29 @@ packaging the DMG, and show verbose packaging diagnostics. The installer still
 includes the app and Applications shortcut. Set `CI=false` explicitly to retain
 Finder's icon layout customization.
 
+### Client and server versions
+
+Hover over the info button next to **Msgnr** to see both versions, or click it
+to open **About Msgnr**. Each successful release build increments its own
+version in the current checkout.
+
+| Command | Version change | Source |
+| --- | --- | --- |
+| `make build`, `make build-linux` | Server patch, e.g. `0.1.9` → `0.1.10` | `internal/version/VERSION` |
+| `npm run build`, `npm run tauri:build` in `web/` | Client patch, e.g. `0.40.9` → `0.40.10` | `web/package.json` |
+| `npm run tauri:build:minor` in `web/` | Client minor, e.g. `0.40.9` → `0.41.0` | `web/package.json` |
+
+Tauri and the web client share one version. The build updates the npm, Tauri
+and Cargo manifests and lockfiles together. The internal `build:assets` step
+compiles the frontend using that version. Include the updated files and
+`web/web_client.tar.gz` in the release commit to carry the numbers across
+checkouts. Development runs, tests and direct `go build` use the saved version.
+Docker builds read the saved server version and the prebuilt web archive.
+
+The WebSocket handshake exchanges these versions independently of
+`protocol_version`. An older server can omit its version, in which case the
+client displays **Unavailable**.
+
 ### Run Tests
 ```bash
 make test                     # Go tests (unit + integration via Testcontainers)

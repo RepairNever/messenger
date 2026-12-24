@@ -427,7 +427,7 @@
 
       <!-- Attachments -->
       <div class="border-t border-chat-border pt-4">
-        <TaskAttachments :task-id="task.id" />
+        <TaskAttachments :key="task.id" :task-id="task.id" :task-key="task.public_id" />
       </div>
 
       <!-- Meta -->

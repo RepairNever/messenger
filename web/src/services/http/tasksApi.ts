@@ -940,16 +940,30 @@ export async function tasksFetchAttachmentBlob(taskId: string, attachmentId: str
   } catch (e) { handleError(e) }
 }
 
-/** Download an attachment as a Blob and trigger a browser save dialog. */
-export async function tasksDownloadAttachment(taskId: string, attachmentId: string, fileName: string): Promise<void> {
+function saveAttachmentBlob(data: Blob, fileName: string) {
+  const url = URL.createObjectURL(data)
   try {
-    const data = await tasksFetchAttachmentBlob(taskId, attachmentId)
-    const url = URL.createObjectURL(data)
     const a = document.createElement('a')
     a.href = url
     a.download = fileName
     a.click()
+  } finally {
     URL.revokeObjectURL(url)
+  }
+}
+
+export async function tasksDownloadAttachment(taskId: string, attachmentId: string, fileName: string): Promise<void> {
+  const data = await tasksFetchAttachmentBlob(taskId, attachmentId)
+  saveAttachmentBlob(data, fileName)
+}
+
+export async function tasksDownloadAttachments(taskId: string, taskKey: string): Promise<void> {
+  try {
+    const { data } = await http.get<Blob>(
+      `/api/tasks/${taskId}/attachments/download`,
+      { responseType: 'blob' },
+    )
+    saveAttachmentBlob(data, `${taskKey}-attachments.zip`)
   } catch (e) { handleError(e) }
 }
 

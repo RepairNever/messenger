@@ -4,6 +4,7 @@
     <!-- Workspace header -->
     <div class="flex h-14 shrink-0 items-center justify-between border-b border-chat-border px-4 transition-colors">
       <span class="font-bold text-white text-[15px] truncate">Msgnr</span>
+      <AppVersionInfo :client-version="wsStore.clientVersion" :server-version="wsStore.serverVersion" />
     </div>
 
     <!-- Scrollable nav -->
@@ -555,6 +556,7 @@ import { createOrOpenDm, createOrOpenEncryptedDm, joinChannels, leaveConversatio
 import type { DirectMessageItem } from '@/services/http/chatApi'
 import { loadManualPresencePreference, saveManualPresencePreference } from '@/services/storage/manualPresenceStorage'
 import SidebarItem from './SidebarItem.vue'
+import AppVersionInfo from './AppVersionInfo.vue'
 import CallIcon from './CallIcon.vue'
 import NotificationLevelSelector from './NotificationLevelSelector.vue'
 import UserAvatar from './UserAvatar.vue'

@@ -8,27 +8,36 @@
     @dragleave.prevent="onDragLeave"
     @drop.prevent="onDrop"
   >
-    <div class="flex items-center justify-between mb-3">
-      <span class="text-xs text-gray-500 uppercase tracking-wide">
+    <div class="flex flex-wrap items-center gap-2 mb-3">
+      <span class="text-xs text-app-muted uppercase tracking-wide">
         Attachments ({{ attachments.length }})
       </span>
-      <label
-        class="text-xs text-accent-text hover:text-accent-text transition-colors cursor-pointer"
-        :class="uploading ? 'opacity-50 pointer-events-none' : ''"
-      >
-        {{ uploading ? `Uploading… (${uploadProgress.done}/${uploadProgress.total})` : '+ Add file' }}
-        <input
-          ref="fileInput"
-          type="file"
-          class="hidden"
-          multiple
-          @change="handleFileChange"
-        />
-      </label>
+      <div class="ml-auto flex flex-wrap items-center justify-end gap-x-3 gap-y-1 text-xs text-accent-text">
+        <button
+          type="button"
+          data-testid="task-attachments-download"
+          class="rounded px-2 py-1 enabled:hover:bg-app-hover disabled:opacity-50 disabled:cursor-not-allowed"
+          :disabled="!canDownloadArchive"
+          :aria-busy="downloadingArchive"
+          @click="downloadArchive"
+        >
+          {{ downloadingArchive ? 'Downloading…' : 'Download attachments' }}
+        </button>
+        <label class="cursor-pointer" :class="uploading ? 'opacity-50 pointer-events-none' : ''">
+          {{ uploading ? `Uploading… (${uploadProgress.done}/${uploadProgress.total})` : '+ Add file' }}
+          <input
+            ref="fileInput"
+            type="file"
+            class="hidden"
+            multiple
+            @change="handleFileChange"
+          />
+        </label>
+      </div>
     </div>
 
     <!-- Global error -->
-    <p v-if="error" class="text-red-400 text-xs mb-2">{{ error }}</p>
+    <p v-if="error" role="alert" class="text-app-danger text-xs mb-2">{{ error }}</p>
 
     <!-- Per-file upload errors -->
     <ul v-if="uploadErrors.length" class="mb-2 space-y-0.5">
@@ -385,17 +394,18 @@
 </template>
 
 <script setup lang="ts">
-import { ref, reactive, onMounted, onUnmounted, watch, nextTick, defineComponent, h } from 'vue'
+import { computed, ref, reactive, onMounted, onUnmounted, watch, nextTick, defineComponent, h } from 'vue'
 import {
   tasksListAttachments,
   tasksUploadAttachments,
   tasksDeleteAttachment,
   tasksDownloadAttachment,
+  tasksDownloadAttachments,
   type TaskAttachment,
 } from '@/services/http/tasksApi'
 import { createAuthenticatedClient } from '@/services/http/client'
 
-const props = defineProps<{ taskId: string }>()
+const props = defineProps<{ taskId: string; taskKey: string }>()
 
 // ── Inline sub-components ─────────────────────────────────────────────────
 
@@ -456,7 +466,12 @@ const uploading = ref(false)
 const uploadErrors = ref<{ name: string; message: string }[]>([])
 const uploadProgress = ref({ done: 0, total: 0 })
 const downloading = ref(new Set<string>())
+const downloadingArchive = ref(false)
 const deleting = ref(new Set<string>())
+const canDownloadArchive = computed(() =>
+  attachments.value.length > 0 &&
+  !loading.value && !uploading.value && deleting.value.size === 0 && !downloadingArchive.value,
+)
 const isDragOver = ref(false)
 let dragDepth = 0
 
@@ -836,6 +851,19 @@ async function onDrop(event: DragEvent) {
 }
 
 // ── Download / delete ─────────────────────────────────────────────────────
+
+async function downloadArchive() {
+  if (!canDownloadArchive.value) return
+  downloadingArchive.value = true
+  error.value = ''
+  try {
+    await tasksDownloadAttachments(props.taskId, props.taskKey)
+  } catch {
+    error.value = 'Failed to download attachments. Please try again.'
+  } finally {
+    downloadingArchive.value = false
+  }
+}
 
 async function download(att: TaskAttachment) {
   downloading.value.add(att.id)
